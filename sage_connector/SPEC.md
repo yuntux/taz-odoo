@@ -586,6 +586,24 @@ l'instant** :
   changement de domaine — mais aucune solution de stockage externe n'est en place aujourd'hui, pas
   de quoi l'implémenter dans l'immédiat.
 
+**Piste écartée (2026-12-12) : envoyer le document (PDF de la facture) lui-même, pas seulement son
+URL.** Recherche menée sur la doc officielle SData (spec générique
+[sage.github.io/SData-2.0](https://sage.github.io/SData-2.0/), notamment §3.8 "Resource Payload"),
+sur le vieux client JS officiel Sage (`SDataJavaScriptClientLib`, grep complet du dépôt : aucune
+trace de `binary`/`media`/`attachment`/`multipart`/`upload`, seuls content-types gérés
+`application/json` et `application/atom+xml;type=entry`) et sur le catalogue d'entités/ressources
+FRP 1000 (page [`Ressource (sdata)`](https://frp.sage.fr/wiki1000/index.php/Ressource_(sdata)) :
+les types de propriété qu'un `$schema` peut déclarer sont `string`/`int`/`boolean`/`double`/
+référence/liste — aucun type binaire ; catalogue des 41 pages `Catégorie:SData` : aucune entrée
+"document"/"pièce jointe"). Conclusion : **ni le protocole SData générique, ni l'API REST FRP 1000,
+n'exposent de mécanisme de ressource binaire/média** (pas d'équivalent au "media link entry"
+OData). Le seul objet qui porte réellement un contenu binaire côté Sage est
+`TdbfAttachementDescriptor` (`Content.AsBase64Binary`), mais il est documenté comme **classe non
+persistante**, utilisée uniquement pour joindre un fichier à un message dans les "Boîtes à messages
+(DSM)" — du code serveur Delphi-like exécuté dans un script DSM, jamais une classe du modèle
+requêtable en HTTP. Donc pas de voie `$batch`/SData pour stocker un PDF dans Sage ; seule l'option A
+ci-dessus (URL de la fiche Odoo) reste utilisable depuis ce connecteur.
+
 ### 6.3.3 Exécution (`cptimportmouvement/TProcessusPlanifImport/Executer`)
 
 | Champ Sage | Valeur |

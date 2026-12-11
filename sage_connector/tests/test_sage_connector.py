@@ -606,6 +606,14 @@ class TestSageConnector(TransactionCase):
         move.button_draft()
         self.assertEqual(move.state, 'draft')
 
+    def test_button_cancel_blocked_once_sent(self):
+        # button_cancel() resets a posted move to draft first (core account_move.py), so it
+        # goes through our button_draft() override and is blocked the same way.
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        move.sage_sync_status = 'sent'
+        with self.assertRaises(UserError):
+            move.button_cancel()
+
     # ------------------------------------------------------------------
     # Protecting Sage codes on an already-invoiced third party
     # ------------------------------------------------------------------
