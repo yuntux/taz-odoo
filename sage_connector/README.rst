@@ -20,8 +20,11 @@ SData/``$batch`` API) and resolves or creates the matching third parties
   resolution wizard (pick an existing Sage third party, or create a new one)
   when the automatic search can't decide on its own.
 - A daily cron retries any piece that is still pending (``to_send``), to
-  cover a case where a previous attempt failed (Sage unreachable, a
-  malformed piece, etc.) without blocking the validation of other invoices.
+  cover a case where a previous real-time attempt failed (Sage unreachable, a
+  malformed piece, etc.). Unlike the real-time send, a failure in this cron
+  is not swallowed: it makes the cron job fail, which triggers the generic
+  cron-failure alert email already in place, so a persistent problem gets
+  noticed instead of staying silently logged.
 - Once a piece has been sent, it can no longer be deleted from Odoo, nor can
   the connector try to update it on Sage: French accounting rules treat a
   posted entry as immutable, so correcting a mistake means reversing it

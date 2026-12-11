@@ -519,13 +519,25 @@ class TestSageConnector(TransactionCase):
         move.invalidate_recordset()
         self.assertEqual(move.sage_sync_status, 'to_send')
 
-    def test_process_pending_batch_swallows_api_errors(self):
+    def test_process_pending_batch_raises_on_api_errors(self):
+        # Unlike `action_post`, the nightly catch-up cron must let errors raise: that's what
+        # makes the cron job fail and triggers the generic cron-failure alert email, instead of
+        # a persistent problem staying silently logged forever.
         move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
-            mocked_client_cls.return_value.batch.side_effect = SageConnectorError("API indisponible")
-            # Must not raise even though the API call fails.
-            self.env['account.move']._sage_process_pending_batch()
+            mocked_client_cls.return_value.batch.side_effect = SageConnectorError("API unavailable")
+            with self.assertRaises(SageConnectorError):
+                self.env['account.move']._sage_process_pending_batch()
         move.invalidate_recordset()
+        self.assertEqual(move.sage_sync_status, 'to_send')
+
+    def test_action_post_swallows_send_errors_and_leaves_to_send(self):
+        # Real-time send, right after validation: errors must never block the user who just
+        # validated an invoice.
+        move = self._create_move(date(2027, 1, 15), with_lines=True)
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.side_effect = SageConnectorError("API unavailable")
+            move.action_post()  # must not raise even though the send fails
         self.assertEqual(move.sage_sync_status, 'to_send')
 
     def test_process_pending_batch_sends_one_batch_per_piece(self):

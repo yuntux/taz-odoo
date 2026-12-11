@@ -140,8 +140,18 @@ class AccountMove(models.Model):
                 move.sage_sync_status = 'to_send'
             elif move.sage_sync_status == 'sent':
                 move.sage_sync_status = 'to_update'
-        if in_scope:
-            self.env['account.move']._sage_process_pending_batch()
+        # Real-time send, right after validation: errors are logged and swallowed here, they
+        # must never block the user who just validated an invoice. Any piece that fails this way
+        # stays `to_send` and will be retried by the nightly catch-up cron
+        # (`_sage_process_pending_batch`), which -- unlike here -- lets the same errors raise, so
+        # a persistent problem surfaces as a cron failure (and its alert email) instead of being
+        # silently logged forever.
+        for move in in_scope.filtered(lambda m: m.sage_sync_status == 'to_send'):
+            try:
+                move._sage_send_one()
+            except Exception:
+                _logger.warning("Sage connector: unable to send piece %s, remains to_send", move.name)
+                _logger.warning(traceback.format_exc())
         return res
 
     # ------------------------------------------------------------------
@@ -327,38 +337,42 @@ class AccountMove(models.Model):
 
     @api.model
     def _sage_process_pending_batch(self):
-        # Filtered on the current company: a single `SDataClient` (bound to `env.company`) is
-        # built for the whole batch, it must not mix pieces from other companies which would
-        # each have their own Sage contract/endpoint.
-        # `to_update` is deliberately excluded: no API method exists to update a journal entry
-        # already imported, and the very structure of the Sage database (TPIECE/TECRITURE only
-        # reference the import batch/session, never the originating staging line) rules out a
-        # `PUT` on that staging line having any effect after the fact. Correcting an
-        # already-sent piece goes through a reversing entry (a new piece), not through this
-        # mechanism -- stays visible as `to_update` to flag that a human must do that reversal.
+        """Nightly catch-up cron: picks up every piece still `to_send` for the current company
+        (not just the ones validated today -- covers any piece whose real-time send, in
+        `action_post`, previously failed). Unlike `action_post`, errors from `_sage_send_one` are
+        **not** caught here: letting them raise makes this cron job fail, which is exactly what
+        should trigger the generic cron-failure alert email already in place, instead of a
+        problem staying silently logged forever. The trade-off: a piece that fails here stops
+        this pass before the remaining pending pieces are attempted -- they'll be retried on the
+        next run.
+
+        `to_update` is deliberately excluded: no API method exists to update a journal entry
+        already imported, and the very structure of the Sage database (TPIECE/TECRITURE only
+        reference the import batch/session, never the originating staging line) rules out a
+        `PUT` on that staging line having any effect after the fact. Correcting an already-sent
+        piece goes through a reversing entry (a new piece), not through this mechanism -- stays
+        visible as `to_update` to flag that a human must do that reversal.
+        """
         moves = self.search([
             ('sage_sync_status', '=', 'to_send'), ('company_id', '=', self.env.company.id),
         ])
-        if not moves:
-            return
-        try:
-            client = SDataClient(self.env)
-        except Exception:
-            _logger.warning("Sage connector: unable to build API client, skipping this pass")
-            _logger.warning(traceback.format_exc())
-            return
-
-        intragroup_partner_ids = self._sage_intragroup_partner_ids()
-
-        # One distinct `$batch` per piece -- no more session shared across several pieces: a
-        # malformed or rejected piece no longer affects the others, and a `$batch` response
-        # never concerns more than one piece (no need to correlate several pieces within the
-        # same `$messages` anymore).
         for move in moves:
-            move._sage_send_one(client, intragroup_partner_ids)
+            move._sage_send_one()
 
-    def _sage_send_one(self, client, intragroup_partner_ids):
+    def _sage_send_one(self):
+        """Sends a single piece in its own `$batch` -- no more session shared across several
+        pieces: a malformed or rejected piece no longer affects the others, and a `$batch`
+        response never concerns more than one piece (no need to correlate several pieces within
+        the same `$messages` anymore).
+
+        Raises on any failure (misconfigured company, malformed lines, unreachable API...) --
+        callers decide what to do with that: `action_post` catches and logs it so a real-time
+        validation is never blocked, `_sage_process_pending_batch` lets it propagate so the
+        nightly cron run fails loudly instead of silently.
+        """
         self.ensure_one()
+        client = SDataClient(self.env)
+        intragroup_partner_ids = self._sage_intragroup_partner_ids()
         session_uuid = 'session'
         now = datetime.now()
         # Prefixed by the piece number: makes it easy to match a Sage session back to its Odoo
@@ -376,12 +390,7 @@ class AccountMove(models.Model):
             'Caption': session_caption,
         }
 
-        try:
-            line_operations = self._sage_build_journal_entry_lines(session_uuid, intragroup_partner_ids)
-        except Exception:
-            _logger.warning("Sage connector: unable to build lines for piece %s", self.name)
-            _logger.warning(traceback.format_exc())
-            return
+        line_operations = self._sage_build_journal_entry_lines(session_uuid, intragroup_partner_ids)
         if not line_operations:
             return
 
@@ -398,12 +407,7 @@ class AccountMove(models.Model):
             },
         })
 
-        try:
-            result = client.batch(operations)
-        except Exception:
-            _logger.warning("Sage connector: batch send failed for piece %s, remains to_send", self.name)
-            _logger.warning(traceback.format_exc())
-            return
+        result = client.batch(operations)
 
         # The EXEC operation above carries its own `$transaction: ['commit']` -- Sage has
         # therefore already applied it definitively at this point, regardless of the current

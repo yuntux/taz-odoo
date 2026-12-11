@@ -50,10 +50,13 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
 5. Ajouter un état `error` visible dans `sage_sync_status` ? → §6.1 — renforcé par le test §9.1 du
    2026-12-11 : une pièce rejetée en doublon par Sage n'est aujourd'hui pas détectable nommément
    (le message cite le numéro Sage, pas le `numeroPiece` envoyé) et reste `to_send`, retentée à
-   l'infini sans jamais alerter personne. **Atténué partiellement le 2026-12-11** par
-   `tracking=True` sur le champ (chatter) — un humain peut maintenant voir qu'une pièce oscille
-   anormalement entre `to_send`/`sent` au fil des passages, mais ça reste une consultation manuelle,
-   pas une alerte active : ne remplace pas un véritable état `error`.
+   l'infini sans jamais alerter personne. **Atténué le 2026-12-11** à deux niveaux : `tracking=True`
+   sur le champ (chatter, consultation manuelle) ; et surtout la séparation `action_post`/cron
+   nocturne (§6.2.1 point 3) — le cron de rattrapage laisse désormais remonter les exceptions, ce
+   qui fait échouer le job et déclenche l'alerte mail déjà en place sur échec de cron. Une pièce
+   qui échoue systématiquement (ex. doublon non détectable nommément) génère donc une alerte
+   active chaque nuit tant qu'elle reste `to_send` — pas encore un état `error` dédié, mais une
+   vraie alerte, pas seulement une trace consultable.
 6. ~~**Ligne(s) d'analytique**~~ **Implémenté le 2026-12-11** : une ligne d'écriture sur un compte
    de classe 6/7 (clarifié par l'utilisateur : **aucun rapport avec l'analytique Odoo**, c'est une
    valeur technique par défaut exigée par Sage, cf. §6.3.2) est désormais suivie d'une seconde
@@ -361,15 +364,26 @@ Déclenché sur l'action de validation (passage en `posted`).
 2. **Statut** :
    - si `sage_sync_status` est vide → passer à `to_send` ;
    - si `sage_sync_status == 'sent'` → passer à `to_update`.
-3. **Envoi** (porte sur TOUTES les pièces en attente **de la société courante**, pas seulement
-   celle qu'on vient de valider — filtré par `company_id` depuis le correctif du 2026-11-08 : un
-   seul client Sage, lié à `env.company`, est réutilisé pour toutes, il ne doit pas mélanger des
-   pièces d'autres sociétés ayant chacune leur propre contrat/endpoint) :
-   - rechercher tous les `account.move` avec `sage_sync_status == 'to_send'` (tous journaux
-     activés confondus, société courante) ;
-   - **un `$batch` complet (session + lignes + exécution) distinct par pièce** (revu le
-     2026-12-11, demande explicite — avant, toutes les pièces en attente étaient concaténées dans
-     une seule session/un seul `$batch`). Conséquences voulues de ce choix :
+3. **Envoi** — **deux chemins distincts depuis le 2026-12-11 (demande explicite), avec une
+   gestion d'erreur différente selon le chemin** :
+   - **`action_post` (temps réel, à la validation)** : envoie uniquement les pièces qu'on vient
+     de valider (celles passées à `to_send` au point 2 ci-dessus — pas `to_update`, jamais
+     renvoyées), chacune via `move._sage_send_one()`. **Erreur attrapée et loguée par pièce** (pas
+     de `raise`) : une pièce qui échoue (API indisponible, anomalie technique...) reste `to_send`
+     et ne bloque ni l'utilisateur qui valide, ni l'envoi des autres pièces du même appel.
+   - **`_sage_process_pending_batch` (rattrapage nocturne, cron)** : recherche toutes les pièces
+     encore `to_send` de la société courante (pas seulement celles validées aujourd'hui — couvre
+     toute pièce dont l'envoi temps réel a échoué un jour donné), et appelle
+     `move._sage_send_one()` pour chacune **sans rattraper les erreurs** : une exception fait
+     échouer le job cron, ce qui déclenche l'alerte mail déjà en place sur l'échec d'un cron
+     (plutôt que de rester logué silencieusement indéfiniment en cas de problème persistant).
+     **Contrepartie acceptée** : une pièce en échec dans ce passage interrompt le traitement des
+     pièces suivantes de la *même* exécution (elles seront retentées au prochain passage).
+   - **`_sage_send_one`** (commun aux deux chemins) construit son propre `SDataClient` et calcule
+     `intragroup_partner_ids` lui-même (plus de paramètres `client`/`intragroup_partner_ids` : ces
+     valeurs n'ont de sens que pour une seule pièce à la fois, pas de raison de les faire porter
+     par l'appelant) — **un `$batch` complet (session + lignes + exécution) par pièce** (pas de
+     session partagée entre plusieurs pièces). Conséquences voulues de ce choix :
      - **une pièce malformée ou rejetée par Sage n'affecte plus aucune autre pièce** (déjà vrai
        pour la construction des lignes depuis le 2026-11-08, désormais vrai aussi pour l'appel API
        lui-même — avant, un rejet pouvait rester ambigu à attribuer dans un lot de plusieurs
@@ -382,24 +396,18 @@ Déclenché sur l'action de validation (passage en `posted`).
      - **coût accepté** : N appels HTTP au lieu d'un seul pour N pièces en attente, au lieu d'une
        seule session groupée.
    - nommer chaque session `<numeroPiece>-AAAAMMJJHHMMSSmmm-UUID` — **préfixée par le numéro de
-     pièce** (demandé explicitement, 2026-12-11 : facilite le rapprochement d'une session Sage
-     avec sa pièce Odoo sans ouvrir le détail de l'écriture), suivi de date+heure+milliseconde et
-     d'un UUID pour une unicité garantie. **Cet identifiant doit être strictement identique aux 3
-     endroits de la trame** : `Caption` de la session, `codeSessionInf` et `codeSessionSup` de
-     l'exécution.
-   - si l'appel échoue entièrement pour une pièce (erreur réseau, timeout, HTTP non-200 sur le
-     `$batch` lui-même, construction des lignes qui échoue) : cette pièce reste `to_send`, les
-     autres pièces du lot (déjà traitées ou à traiter) ne sont pas affectées.
-   - **`cr.commit()` immédiat après écriture du statut, pièce par pièce** (corrigé le 2026-11-08,
-     audit ; adapté le 2026-12-11 au découpage par pièce) : l'opération EXEC porte son propre
-     `$transaction: ["commit"]` (§6.3.4) — Sage l'applique donc de façon définitive et immédiate,
-     indépendamment de la transaction Odoo en cours. Sans commit explicite côté Odoo juste après
-     avoir écrit `sent`/`to_send` sur **cette** pièce, un rollback Odoo ultérieur (ex. plus haut dans
-     l'appelant de `action_post`, ou lors du traitement d'une pièce suivante du même passage)
-     referait disparaître la trace de l'envoi alors qu'il est déjà irréversible sur Sage, et la
-     pièce serait renvoyée en double au prochain passage. Le commit est inhibé en mode test
-     (`_can_commit()`, même garde que le cœur Odoo utilise pour ce genre d'appel externe
-     irréversible).
+     pièce** (demandé explicitement : facilite le rapprochement d'une session Sage avec sa pièce
+     Odoo sans ouvrir le détail de l'écriture), suivi de date+heure+milliseconde et d'un UUID pour
+     une unicité garantie. **Cet identifiant doit être strictement identique aux 3 endroits de la
+     trame** : `Caption` de la session, `codeSessionInf` et `codeSessionSup` de l'exécution.
+   - **`cr.commit()` immédiat après écriture du statut, pièce par pièce** : l'opération EXEC porte
+     son propre `$transaction: ["commit"]` (§6.3.4) — Sage l'applique donc de façon définitive et
+     immédiate, indépendamment de la transaction Odoo en cours. Sans commit explicite côté Odoo
+     juste après avoir écrit `sent`/`to_send` sur **cette** pièce, un rollback Odoo ultérieur (ex.
+     plus haut dans l'appelant, ou lors du traitement d'une pièce suivante du même passage) referait
+     disparaître la trace de l'envoi alors qu'il est déjà irréversible sur Sage, et la pièce serait
+     renvoyée en double au prochain passage. Le commit est inhibé en mode test (`_can_commit()`,
+     même garde que le cœur Odoo utilise pour ce genre d'appel externe irréversible).
 4. **Pièces en `to_update`** : rechercher les `account.move` avec `sage_sync_status == 'to_update'`.
    **Non implémenté, par choix définitif** (piste `PUT` explorée et écartée le 2026-11-08, détails
    ci-dessous) : ne rien tenter automatiquement pour ces pièces, les laisser visibles en `to_update`
