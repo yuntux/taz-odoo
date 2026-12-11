@@ -594,6 +594,18 @@ class TestSageConnector(TransactionCase):
         with self.assertRaises(Exception):
             move.line_ids[0].unlink()
 
+    def test_button_draft_blocked_once_sent(self):
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        move.sage_sync_status = 'sent'
+        with self.assertRaises(UserError):
+            move.button_draft()
+
+    def test_button_draft_allowed_while_to_send(self):
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        self.assertEqual(move.sage_sync_status, 'to_send')
+        move.button_draft()
+        self.assertEqual(move.state, 'draft')
+
     # ------------------------------------------------------------------
     # Protecting Sage codes on an already-invoiced third party
     # ------------------------------------------------------------------

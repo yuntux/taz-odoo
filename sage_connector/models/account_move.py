@@ -155,13 +155,14 @@ class AccountMove(models.Model):
         return res
 
     # ------------------------------------------------------------------
-    # Deletion
+    # Deletion / editing
     # ------------------------------------------------------------------
 
     def _sage_is_locked(self):
-        """Piece already sent (or pending update) to Sage -- must no longer be deletable, neither
-        directly nor through one of its lines (cf. `account.move.line.unlink`, which reuses this
-        same predicate so the blocking rule isn't duplicated in two independent versions).
+        """Piece already sent (or pending update) to Sage -- must no longer be deletable, nor
+        resettable to draft (and therefore not editable either), neither directly nor through
+        one of its lines (cf. `account.move.line.unlink`, which reuses this same predicate so
+        the blocking rule isn't duplicated in two independent versions).
         """
         self.ensure_one()
         return self.sage_sync_status in ('sent', 'to_update')
@@ -175,6 +176,22 @@ class AccountMove(models.Model):
                 names=", ".join(blocked.mapped('name')),
             ))
         return super().unlink()
+
+    def button_draft(self):
+        # Blocking this is what actually matters: it's the only standard path back to a state
+        # where the lines become editable again, and therefore the only path that could ever
+        # produce a `to_update` piece. With this blocked, `to_update` can no longer occur through
+        # normal use -- it's kept only as a defensive fallback (cf. `action_post`) in case some
+        # other, non-standard path ever bypasses this button.
+        blocked = self.filtered(lambda m: m._sage_is_locked())
+        if blocked:
+            raise UserError(_(
+                "These pieces have already been sent to Sage and can no longer be reset to "
+                "draft: %(names)s. A posted journal entry is immutable once sent -- use the "
+                "Reverse action to correct it instead.",
+                names=", ".join(blocked.mapped('name')),
+            ))
+        return super().button_draft()
 
     # ------------------------------------------------------------------
     # Journal entry mapping

@@ -448,7 +448,7 @@ Déclenché sur l'action de validation (passage en `posted`).
 quotidien qui relance le même traitement du point 3 pour couvrir le cas où le dernier envoi en
 échec n'aurait pas été retenté faute de nouvelle validation.
 
-### 6.2.2 Suppression d'un `account.move` ou `account.move.line`
+### 6.2.2 Suppression ou remise en brouillon d'un `account.move` (ou `account.move.line`)
 
 Sur `unlink()`, **avant** d'appeler `super().unlink()` :
 - si `sage_sync_status in ('sent', 'to_update')` : **bloquer directement** (`UserError` explicite,
@@ -457,6 +457,16 @@ Sur `unlink()`, **avant** d'appeler `super().unlink()` :
   vraisemblablement, un appel ne ferait qu'ajouter un aller-retour réseau pour un échec garanti.
 - si la pièce n'a jamais été envoyée (`sage_sync_status` vide ou `to_send`) : suppression normale,
   rien à faire côté Sage.
+
+**Même blocage sur `button_draft()` (ajouté le 2026-12-11, demande explicite)** : remettre en
+brouillon une pièce `sent`/`to_update` est bloqué (`UserError`, même message que pour `unlink`,
+pointant vers l'action "Extourner"/Reverse d'Odoo) **avant même** que l'utilisateur ait pu éditer
+quoi que ce soit — plutôt que de laisser faire puis de marquer silencieusement la pièce
+`to_update` après une nouvelle validation (ancien comportement). `button_draft` est le seul chemin
+standard pour rendre les lignes d'une pièce postée à nouveau éditables : le bloquer ferme donc *a
+priori* la seule porte d'entrée normale vers `to_update` — ce statut ne devrait plus apparaître en
+usage normal, il reste comme filet de sécurité (`action_post`, point 2 ci-dessus) au cas où un
+chemin non standard (écriture directe en base, script) contournerait ce bouton.
 
 ### 6.3 Mapping vers le `$batch`
 
