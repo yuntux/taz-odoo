@@ -538,14 +538,15 @@ aussi à déterminer le critère de choix pour `FFM`/`FFS`/`FFTVA`, non identifi
 l'instant** :
 
 - **(A, retenue) URL de la page Odoo de l'écriture**, ex.
-  `https://tfp.tasmane.com/odoo/action-397/25816`. Avantage : toujours disponible, ne dépend
+  `https://tfp.tasmane.com/odoo/account.move/25816`. Avantage : toujours disponible, ne dépend
   d'aucune pièce jointe. Inconvénient : nécessite d'être connecté à Odoo pour l'ouvrir.
-  **Implémentation recommandée** : ne pas construire l'URL `/odoo/action-<id>/<res_id>` à la main
-  (dépend d'un ID d'action spécifique, fragile si le menu/l'action change) — utiliser plutôt la
-  route générique d'Odoo `move.get_base_url() + '/mail/view?model=account.move&res_id=%s' % move.id`
-  (route `/mail/view`, définie dans `mail_thread.py`, déjà utilisée par les notifications email
-  d'Odoo pour pointer vers n'importe quel enregistrement sans connaître son action) — redirige vers
-  la bonne vue après authentification, sans dépendre d'un numéro d'action particulier.
+  **Implémentation (changée le 2026-12-11, demande explicite)** :
+  `move.get_base_url() + '/odoo/account.move/%s' % move.id` — la route générique
+  `/odoo/<model>/<res_id>` (Odoo 17+, résout directement sur la fiche du modèle demandé, sans
+  dépendre d'un ID d'action). Précédemment implémenté via la route `/mail/view?model=...&res_id=...`
+  (choisie à l'origine car déjà utilisée par les notifications email d'Odoo pour ce même besoin,
+  cf. historique git) — remplacée à la demande explicite de l'utilisateur par la route canonique
+  `/odoo/<model>/<res_id>`.
 - **(B, écartée) URL du PDF de la pièce** (ex.
   `https://tfp.tasmane.com/web/content/4256?filename=...&unique=...`). Inconvénients qui l'écartent
   pour l'instant : erreur affichée si la personne n'est pas déjà connectée, la pièce jointe n'est
@@ -609,7 +610,7 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "typeEcriture": "Brouillard",
       "typePiece": "FC",
       "libelleEcriture": "INV/2027/0001",
-      "urlScanPiece": "https://tfp.tasmane.com/mail/view?model=account.move&res_id=25816"
+      "urlScanPiece": "https://tfp.tasmane.com/odoo/account.move/25816"
     },
     {
       "$httpMethod": "POST",
@@ -633,7 +634,7 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "typeEcriture": "Brouillard",
       "typePiece": "FC",
       "libelleEcriture": "INV/2027/0001",
-      "urlScanPiece": "https://tfp.tasmane.com/mail/view?model=account.move&res_id=25816"
+      "urlScanPiece": "https://tfp.tasmane.com/odoo/account.move/25816"
     },
     {
       "$httpMethod": "POST",
@@ -659,7 +660,7 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "typeEcriture": "Brouillard",
       "typePiece": "FC",
       "libelleEcriture": "INV/2027/0001",
-      "urlScanPiece": "https://tfp.tasmane.com/mail/view?model=account.move&res_id=25816"
+      "urlScanPiece": "https://tfp.tasmane.com/odoo/account.move/25816"
     },
     {
       "$": {"$transaction": ["commit"]},

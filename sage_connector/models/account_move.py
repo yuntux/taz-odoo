@@ -236,7 +236,7 @@ class AccountMove(models.Model):
             'etablissement': company.sage_etablissement_code,
             'typeEcriture': SAGE_JOURNAL_ENTRY_TYPE,
             'typePiece': self._sage_document_type(intragroup_partner_ids),
-            'urlScanPiece': "%s/mail/view?model=account.move&res_id=%s" % (self.get_base_url(), self.id),
+            'urlScanPiece': "%s/odoo/account.move/%s" % (self.get_base_url(), self.id),
             # `LibellePiece`/`sInvoiceNumber` : le numéro de pièce lisible (`self.name`), là où
             # `numeroPiece` porte désormais l'identifiant technique Odoo -- ajoutés le 2026-12-11,
             # cf. exemple `MC2I_INVOIC_...json`.
