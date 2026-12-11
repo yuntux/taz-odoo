@@ -12,8 +12,21 @@
                         <field name="sage_sync_date_start"/>
                         <field name="sage_sync_date_end"/>
                         <field name="sage_journal_code"/>
+                        <field name="sage_axe_analytique"/>
+                        <field name="sage_section_analytique"/>
                     </group>
                 </page>
+            </xpath>
+            <!-- `account.payment.method.line` n'a pas de formulaire standard (SPEC.md §0.2 point 8) :
+                 seul point d'accès existant, ces deux listes éditables inline sur la fiche journal
+                 elle-même (§5.1 bis). -->
+            <xpath expr="//page[@id='inbound_payment_settings']//field[@name='payment_account_id']"
+                   position="after">
+                <field name="sage_mode_paiement" string="Sage - Mode de règlement"/>
+            </xpath>
+            <xpath expr="//page[@id='outbound_payment_settings']//field[@name='payment_account_id']"
+                   position="after">
+                <field name="sage_mode_paiement" string="Sage - Mode de règlement"/>
             </xpath>
         </field>
     </record>

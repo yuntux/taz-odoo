@@ -2,7 +2,8 @@ import logging
 import re
 import traceback
 import uuid as uuid_module
-from datetime import datetime
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
@@ -48,12 +49,20 @@ SAGE_PARTNER_CODE_FIELD_BY_MOVE_TYPE = {
     'in_refund': 'sage_vendor_code',
 }
 
-_SAGE_SUCCESS_MESSAGE_RE = re.compile(r"Enregistrement pièce n°\s*(\S+)")
+_SAGE_SUCCESS_MESSAGE_RE = re.compile(r"Enregistrement pièce n°")
+
+# Préfixes de compte général (classe PCG) nécessitant une ligne analytique "A" en plus de la ligne
+# générale "G" (confirmé en bac à sable le 2026-12-10/11, cf. SPEC.md §6.3.2) -- valeur technique
+# exigée par Sage, sans rapport avec l'analytique Odoo. Extensible à la classe 2 (immobilisations)
+# le jour venu, en ajoutant simplement '2' ici.
+SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES = ('6', '7')
 
 # Limite confirmée empiriquement sur le bac à sable (bissection le 2026-11-08) : un `libelleEcriture`
 # de plus de 128 caractères fait échouer l'EXEC avec un message générique "(TranBatch) Erreur de
 # transaction :1", sans rapport avec le vrai contenu -- aucune limite documentée officiellement.
 SAGE_LIBELLE_MAX_LENGTH = 128
+
+SAGE_TIMEZONE = ZoneInfo('Europe/Paris')
 
 
 class AccountMove(models.Model):
@@ -63,7 +72,7 @@ class AccountMove(models.Model):
         ('to_send', 'À envoyer'),
         ('sent', 'Envoyé'),
         ('to_update', 'À mettre à jour'),
-    ], copy=False, readonly=True)
+    ], copy=False, readonly=True, tracking=True)
 
     # ------------------------------------------------------------------
     # Portée (SPEC.md §6.2.1 point 0)
@@ -197,22 +206,29 @@ class AccountMove(models.Model):
 
     @staticmethod
     def _sage_datetime(value):
-        """Sage attend un datetime ISO-8601 complet (`...T00:00:00.000Z`), pas une simple date --
-        format confirmé empiriquement (SPEC.md §6.3.4) sur un exemple fonctionnel.
+        """Sage attend un datetime ISO-8601 complet, pas une simple date -- format confirmé
+        empiriquement (SPEC.md §6.3.4) sur un exemple fonctionnel. Minuit heure de Paris, avec
+        décalage explicite (`+01:00`/`+02:00` selon la période de l'année) plutôt qu'un suffixe
+        `Z` UTC -- demandé explicitement le 2026-12-11, cohérent avec l'exemple fourni par
+        l'utilisateur (`MC2I_INVOIC_...json`).
         """
         if not value:
             return ''
-        return "%sT00:00:00.000Z" % value.isoformat()
+        return datetime.combine(value, time.min, tzinfo=SAGE_TIMEZONE).isoformat()
 
-    def _sage_build_journal_entry_lines(self, session_uuid, start_index, intragroup_partner_ids=None):
+    def _sage_build_journal_entry_lines(self, session_uuid, intragroup_partner_ids=None):
         """Construit les opérations `$batch` (une par account.move.line au solde non nul) pour
-        cette pièce, prêtes à être insérées dans le lot partagé (§6.2.1 point 3).
+        cette pièce, prêtes à être insérées dans son propre `$batch` (§6.2.1 point 3 -- un `$batch`
+        distinct par pièce, plus de session partagée entre plusieurs pièces).
         """
         self.ensure_one()
         company = self.company_id
         common = {
             'codeJournal': self.journal_id.sage_journal_code,
-            'numeroPiece': self.name,
+            # L'identifiant Odoo (stable, jamais réutilisé) plutôt que `self.name` (une séquence,
+            # théoriquement sujette à réinitialisation) -- demandé explicitement le 2026-12-11,
+            # `numeroPiece` devant être unique dans la base Sage (SPEC.md §9.1).
+            'numeroPiece': str(self.id),
             'datePiece': self._sage_datetime(self.date),
             'dateEcheance': self._sage_datetime(self.invoice_date_due or self.date),
             'deviseEcriture': self.currency_id.name,
@@ -221,11 +237,16 @@ class AccountMove(models.Model):
             'typeEcriture': SAGE_JOURNAL_ENTRY_TYPE,
             'typePiece': self._sage_document_type(intragroup_partner_ids),
             'urlScanPiece': "%s/mail/view?model=account.move&res_id=%s" % (self.get_base_url(), self.id),
+            # `LibellePiece`/`sInvoiceNumber` : le numéro de pièce lisible (`self.name`), là où
+            # `numeroPiece` porte désormais l'identifiant technique Odoo -- ajoutés le 2026-12-11,
+            # cf. exemple `MC2I_INVOIC_...json`.
+            'LibellePiece': self.name,
+            'sInvoiceNumber': self.name,
         }
         partner_code_field = SAGE_PARTNER_CODE_FIELD_BY_MOVE_TYPE.get(self.move_type)
 
         operations = []
-        index = start_index
+        index = 0
         for line in self.line_ids.filtered('balance'):
             entry = dict(common)
             entry.update({
@@ -234,6 +255,9 @@ class AccountMove(models.Model):
                 'montant': abs(line.balance),
                 'montantEnDevise': abs(line.balance),
                 'libelleEcriture': (line.name or self.ref or self.name or '')[:SAGE_LIBELLE_MAX_LENGTH],
+                # Identifiant Odoo de la ligne -- ajouté le 2026-12-11, cf. exemple
+                # `MC2I_INVOIC_...json`.
+                'referenceExterne': str(line.id),
             })
             is_collectif_line = line.account_id.account_type in ('asset_receivable', 'liability_payable')
             entry['typeCompte'] = 'X' if is_collectif_line else 'G'
@@ -241,6 +265,37 @@ class AccountMove(models.Model):
                 code = line.partner_id[partner_code_field] if line.partner_id and partner_code_field else False
                 if code:
                     entry['compteAuxiliaire'] = code
+                # `preferred_payment_method_line_id` lit déjà le bon sens (entrant pour une
+                # facture client, sortant pour une facture fournisseur, cf. `account.move`
+                # standard) -- ajouté le 2026-12-11. Optionnel : omis si la méthode de paiement
+                # n'a pas de correspondance Sage configurée (`sage_mode_paiement`).
+                mode_paiement = self.preferred_payment_method_line_id.sage_mode_paiement
+                if mode_paiement:
+                    entry['modePaiement'] = mode_paiement
+
+            # `profilTVA` -- ajouté le 2026-12-11. Sage en déduit le compte de TVA (classe 4)
+            # associé à cette écriture (cf. SPEC.md §6.3.2). Optionnel, omis si rien n'est
+            # configuré ou si la ligne est ambiguë.
+            if line.tax_repartition_line_id:
+                # Ligne de TVA générée par le moteur de taxe -- le profil dépend de la
+                # répartition précise (déductible/collecté peuvent différer pour une même taxe,
+                # cf. TVA intracommunautaire autoliquidée).
+                profil_tva = line.tax_repartition_line_id.sage_profil_tva
+                if profil_tva:
+                    entry['profilTVA'] = profil_tva
+            elif len(line.tax_ids) == 1:
+                # Ligne HT portant une seule taxe -- cas non ambigu.
+                profil_tva = line.tax_ids.sage_profil_tva_ht
+                if profil_tva:
+                    entry['profilTVA'] = profil_tva
+            elif len(line.tax_ids) > 1:
+                # Plusieurs taxes sur la même ligne : impossible de choisir un profil sans
+                # ambiguïté -- omis, mais loggué explicitement plutôt que silencieusement
+                # (demandé explicitement le 2026-12-11).
+                _logger.warning(
+                    "Sage connector: piece %s, line %s has %d taxes, profilTVA omitted "
+                    "(ambiguous)", self.name, line.id, len(line.tax_ids),
+                )
             entry.update({
                 '$httpMethod': 'POST',
                 '$url': SAGE_ENTITY_JOURNAL_IMPORT_ENTRY,
@@ -249,10 +304,33 @@ class AccountMove(models.Model):
             })
             operations.append(entry)
             index += 1
+
+            account_class = (line.account_id.code or '')[:1]
+            if account_class in SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES:
+                axe = self.journal_id.sage_axe_analytique
+                section = self.journal_id.sage_section_analytique
+                if not axe or not section:
+                    raise UserError(_(
+                        "Le journal %(journal)s n'a pas d'axe/section analytique Sage par défaut "
+                        "configuré (requis pour les lignes sur un compte de classe %(classes)s).",
+                        journal=self.journal_id.display_name,
+                        classes="/".join(SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES),
+                    ))
+                # Jamais un compte collectif (classe 6/7 != receivable/payable) : `entry` ne porte
+                # donc jamais de `compteAuxiliaire` à ce stade, pas besoin de l'exclure ici.
+                analytic_entry = dict(entry)
+                analytic_entry.update({
+                    'typeCompte': 'A',
+                    'axeAnalytique': axe,
+                    'sectionAnalytique': section,
+                    '$uuid': 'line-%s' % index,
+                })
+                operations.append(analytic_entry)
+                index += 1
         return operations
 
     # ------------------------------------------------------------------
-    # Envoi groupé (§6.2.1 point 3)
+    # Envoi (§6.2.1 point 3)
     # ------------------------------------------------------------------
 
     @api.model
@@ -279,48 +357,45 @@ class AccountMove(models.Model):
             _logger.warning(traceback.format_exc())
             return
 
+        intragroup_partner_ids = self._sage_intragroup_partner_ids()
+
+        # Un `$batch` distinct par pièce (corrigé le 2026-12-11, SPEC.md §6.2.1 point 3) -- plus de
+        # session partagée entre plusieurs pièces : une pièce malformée ou rejetée n'affecte plus
+        # les autres, et la réponse d'un `$batch` ne concerne jamais qu'une seule pièce (plus besoin
+        # de corréler plusieurs pièces dans les mêmes `$messages`, cf. §6.3.4).
+        for move in moves:
+            move._sage_send_one(client, intragroup_partner_ids)
+
+    def _sage_send_one(self, client, intragroup_partner_ids):
+        self.ensure_one()
         session_uuid = 'session'
         now = datetime.now()
-        session_caption = "%s%03d-%s" % (
-            now.strftime('%Y%m%d%H%M%S'), now.microsecond // 1000, uuid_module.uuid4().hex,
+        # Préfixé par le numéro de pièce (demandé explicitement) : facilite le rapprochement d'une
+        # session Sage avec sa pièce Odoo sans avoir à rouvrir le détail de l'écriture.
+        session_caption = "%s-%s%03d-%s" % (
+            self.name, now.strftime('%Y%m%d%H%M%S'), now.microsecond // 1000, uuid_module.uuid4().hex,
         )
+        # `CompteEquilibre` n'est jamais renseigné (cf. SPEC.md §5.2/§6.3.1 -- confirmé non
+        # obligatoire par test en direct le 2026-12-10/11, §9.2) : les lignes envoyées sont
+        # toujours équilibrées par construction, un compte d'équilibre masquerait un bug de
+        # mapping au lieu de le faire échouer.
         session_operation = {
             '$httpMethod': 'POST',
             '$url': SAGE_ENTITY_JOURNAL_IMPORT_SESSION,
             '$uuid': session_uuid,
             'Caption': session_caption,
         }
-        # Volontairement non renseigné par défaut (cf. SPEC.md §5.2/§6.3.1) : les lignes envoyées
-        # sont toujours équilibrées par construction, un compte d'équilibre masquerait un bug de
-        # mapping au lieu de le faire échouer.
-        compte_equilibre = self.env.company.sage_compte_equilibre
-        if compte_equilibre:
-            session_operation['CompteEquilibre'] = {
-                '$url': "TCompteGeneral(codeCompte eq '%s')" % compte_equilibre,
-            }
 
-        intragroup_partner_ids = self._sage_intragroup_partner_ids()
-        operations = [session_operation]
-        index = 0
-        valid_moves = self.env['account.move']
-        for move in moves:
-            try:
-                move_operations = move._sage_build_journal_entry_lines(
-                    session_uuid, index, intragroup_partner_ids,
-                )
-            except Exception:
-                # Une pièce malformée ne doit pas bloquer tout le lot (le cron de rattrapage
-                # retentera cette pièce seule au prochain passage, les autres n'ont pas à attendre).
-                _logger.warning("Sage connector: unable to build lines for piece %s", move.name)
-                _logger.warning(traceback.format_exc())
-                continue
-            operations.extend(move_operations)
-            index += len(move_operations)
-            valid_moves |= move
-        moves = valid_moves
-        if not moves:
+        try:
+            line_operations = self._sage_build_journal_entry_lines(session_uuid, intragroup_partner_ids)
+        except Exception:
+            _logger.warning("Sage connector: unable to build lines for piece %s", self.name)
+            _logger.warning(traceback.format_exc())
+            return
+        if not line_operations:
             return
 
+        operations = [session_operation] + line_operations
         operations.append({
             '$': {'$transaction': ['commit']},
             '$httpMethod': 'EXEC',
@@ -336,7 +411,7 @@ class AccountMove(models.Model):
         try:
             result = client.batch(operations)
         except Exception:
-            _logger.warning("Sage connector: batch send failed, pieces remain to_send")
+            _logger.warning("Sage connector: batch send failed for piece %s, remains to_send", self.name)
             _logger.warning(traceback.format_exc())
             return
 
@@ -346,42 +421,35 @@ class AccountMove(models.Model):
         # `_sage_apply_batch_result`) pour qu'un rollback Odoo ultérieur (plus haut dans l'appelant,
         # ex. `action_post`) ne puisse jamais faire "oublier" un envoi déjà irréversible côté Sage
         # et le renvoyer en double au prochain passage.
-        moves._sage_apply_batch_result(result)
+        self._sage_apply_batch_result(result)
         if self._can_commit():
             self.env.cr.commit()
 
     def _sage_apply_batch_result(self, result):
-        """Lecture pièce par pièce du résultat (§6.2.1 point 3, §6.3.4) : un `$httpStatus` 200 sur
-        l'exécution ne garantit pas que chaque pièce a été acceptée -- il faut chercher, pour
-        chaque pièce, un message de succès explicite avant de la marquer `sent`.
+        """Lecture du résultat (§6.2.1 point 3, §6.3.4) : un `$httpStatus` 200 sur l'exécution ne
+        garantit pas que la pièce a été acceptée -- il faut un signal explicite avant de la marquer
+        `sent`.
+
+        Un seul `$batch` par pièce désormais (§6.2.1 point 3) : la réponse ne concerne jamais qu'une
+        seule pièce, donc plus besoin de corréler plusieurs pièces dans les mêmes `$messages`. Le
+        message "Enregistrement pièce n° X" ne cite **pas** le `numeroPiece` envoyé -- sur ce
+        dossier Sage, X est un numéro généré par Sage (établissement+période+journal+séquence), sans
+        rapport avec `self.name` (constaté en bac à sable le 2026-12-10/11, SPEC.md §6.3.4) -- mais
+        comme il n'y a qu'une seule pièce par appel, sa seule présence suffit à conclure au succès,
+        sans avoir besoin de corréler nommément.
         """
+        self.ensure_one()
         resources = result.get('$resources', []) if isinstance(result, dict) else []
         exec_resource = next((r for r in resources if r.get('$httpMethod') == 'EXEC'), None)
         messages = (exec_resource or {}).get('$messages') or []
 
-        success_numeros = set()
-        for message in messages:
-            match = _SAGE_SUCCESS_MESSAGE_RE.search(message)
-            if match:
-                success_numeros.add(match.group(1))
-
-        for move in self:
-            if move.name and move.name in success_numeros:
-                move.sage_sync_status = 'sent'
-                continue
-            # Comparaison exacte (pas une simple sous-chaîne) : un numéro de pièce préfixe d'un
-            # autre dans le même lot (ex. "FAC/2024/0001" vs "FAC/2024/00011") ne doit pas voir le
-            # message de l'un attribué par erreur à l'autre dans les logs.
-            name_pattern = re.compile(r'(?<!\d)%s(?!\d)' % re.escape(move.name)) if move.name else None
-            error_messages = [m for m in messages if name_pattern and name_pattern.search(m)]
-            if error_messages:
-                _logger.warning(
-                    "Sage connector: piece %s rejected: %s", move.name, "; ".join(error_messages),
-                )
-            else:
-                _logger.warning(
-                    "Sage connector: piece %s absent from batch response, status undetermined",
-                    move.name,
-                )
-            # Reste 'to_send' dans les deux cas : retenté au prochain lot (validation suivante ou
-            # cron de rattrapage).
+        if any(_SAGE_SUCCESS_MESSAGE_RE.search(message) for message in messages):
+            self.sage_sync_status = 'sent'
+        else:
+            # Rejetée (ex. doublon de `numeroPiece`, déséquilibre -- confirmé par test en direct,
+            # SPEC.md §9.1/§9.2) ou absente de la réponse pour une autre raison : reste `to_send`
+            # dans tous les cas, retentée au prochain passage (validation suivante ou cron de
+            # rattrapage).
+            _logger.warning(
+                "Sage connector: piece %s rejected or undetermined: %s", self.name, "; ".join(messages),
+            )

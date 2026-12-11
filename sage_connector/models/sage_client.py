@@ -13,7 +13,8 @@ _logger = logging.getLogger(__name__)
 
 # Entités SData utilisées par ce connecteur. Le chemin de chaque entité porte son propre "dataset"
 # (ex: "gentiers/...", "cptimport/...") -- ne jamais le faire précéder d'un dataset fixé ailleurs,
-# le contrat (SDataClient.contract_code) est le seul segment commun à toutes les URLs.
+# le code établissement (SDataClient.etablissement_code) est le seul segment commun à toutes les
+# URLs (confirmé identique à `etablissement` sur tous les établissements, SPEC.md §5.2).
 SAGE_ENTITY_PARTNER = "gentiers/TTiers"
 SAGE_ENTITY_PARTNER_CLIENT = "gentiers/TClient"
 SAGE_ENTITY_PARTNER_VENDOR = "gentiers/TFournisseur"
@@ -43,11 +44,11 @@ class SDataClient:
         company = company or env.company
         self.base_url = company.sage_api_endpoint
         self.token = company.sage_api_token
-        self.contract_code = company.sage_contract_code
-        if not self.base_url or not self.token or not self.contract_code:
+        self.etablissement_code = company.sage_etablissement_code
+        if not self.base_url or not self.token or not self.etablissement_code:
             raise UserError(_(
                 "Connecteur Sage inactif pour la société %(company)s : l'URL de l'API, le token "
-                "ou le code contrat SData ne sont pas tous renseignés (Comptabilité > "
+                "ou le code établissement ne sont pas tous renseignés (Comptabilité > "
                 "Configuration > Sage FRP 1000).",
                 company=company.display_name,
             ))
@@ -60,7 +61,7 @@ class SDataClient:
 
     def _url(self, entity):
         return "%s/compta/server/sdata/%s/%s" % (
-            self.base_url.rstrip('/'), self.contract_code.strip('/'), entity,
+            self.base_url.rstrip('/'), self.etablissement_code.strip('/'), entity,
         )
 
     def _as_curl_command(self, method, url, body):
@@ -173,6 +174,10 @@ class SDataClient:
             return response
 
     def _request(self, method, entity, resource_id=None, params=None, json=None):
+        _logger.info(
+            "Sage API request: method=%s entity=%s resource_id=%s params=%s json=%s",
+            method, entity, resource_id, params, json,
+        )
         url = self._url(entity)
         if resource_id is not None:
             url = "%s('%s')" % (url, resource_id)

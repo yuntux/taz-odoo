@@ -3,7 +3,7 @@ from datetime import date
 from unittest.mock import patch
 
 from odoo.addons.project_accounting.models.res_partner import PROTECTED_FIELD_LIST
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import TransactionCase, tagged
 
 from ..models import account_move as account_move_module
@@ -40,6 +40,9 @@ class TestSageConnector(TransactionCase):
         })
         cls.income_account = cls.env['account.account'].create({
             'code': 'SAGE70600', 'name': 'Prestations (test)', 'account_type': 'income',
+        })
+        cls.payable_account = cls.env['account.account'].create({
+            'code': 'SAGE40100', 'name': 'Fournisseurs (test)', 'account_type': 'liability_payable',
         })
 
     def _create_move(self, move_date, with_lines=False, post=False):
@@ -96,13 +99,38 @@ class TestSageConnector(TransactionCase):
         self.assertFalse(move._sage_is_in_scope())
         self.journal.sage_sync_date_end = False
 
+    def test_journal_rejects_end_date_before_or_equal_start_date(self):
+        with self.assertRaises(ValidationError):
+            self.journal.write({
+                'sage_sync_date_start': date(2027, 1, 15), 'sage_sync_date_end': date(2027, 1, 15),
+            })
+        with self.assertRaises(ValidationError):
+            self.journal.write({
+                'sage_sync_date_start': date(2027, 1, 15), 'sage_sync_date_end': date(2027, 1, 1),
+            })
+
+    def test_journal_rejects_end_date_without_start_date(self):
+        journal = self.env['account.journal'].search([
+            ('type', '=', 'purchase'), ('company_id', '=', self.company.id),
+        ], limit=1)
+        self.assertFalse(journal.sage_sync_date_start)
+        with self.assertRaises(ValidationError):
+            journal.sage_sync_date_end = date(2027, 1, 15)
+
+    def test_journal_accepts_end_date_strictly_after_start_date(self):
+        self.journal.write({
+            'sage_sync_date_start': date(2027, 1, 1), 'sage_sync_date_end': date(2027, 1, 15),
+        })
+        self.assertEqual(self.journal.sage_sync_date_end, date(2027, 1, 15))
+        self.journal.sage_sync_date_end = False
+
     # ------------------------------------------------------------------
     # Mapping écriture (§6.3)
     # ------------------------------------------------------------------
 
     def test_journal_entry_lines_are_balanced_debit_credit(self):
         move = self._create_move(date(2027, 1, 15), with_lines=True)
-        operations = move._sage_build_journal_entry_lines('session', 0)
+        operations = move._sage_build_journal_entry_lines('session')
         self.assertEqual(len(operations), 2)
 
         by_account = {op['compteGeneral']: op for op in operations}
@@ -117,8 +145,61 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(income['typeCompte'], 'G')
         self.assertEqual(receivable['typeCompte'], 'X')
         for op in operations:
-            self.assertEqual(op['numeroPiece'], move.name)
+            # Identifiant Odoo stable, pas la séquence lisible (demandé explicitement le
+            # 2026-12-11) -- `self.name` reste porté par `LibellePiece`/`sInvoiceNumber`.
+            self.assertEqual(op['numeroPiece'], str(move.id))
+            self.assertEqual(op['LibellePiece'], move.name)
+            self.assertEqual(op['sInvoiceNumber'], move.name)
             self.assertEqual(op['SessionImport'], {'$uuid': 'session'})
+
+    def test_analytic_line_added_after_class_6_or_7_account(self):
+        # Valeur technique exigée par Sage sur les comptes de classe 6/7 (axeAnalytique/
+        # sectionAnalytique), sans rapport avec l'analytique Odoo (confirmé en bac à sable le
+        # 2026-12-10/11, SPEC.md §6.3.2) -- une ligne "A" doit suivre la ligne "G" correspondante.
+        self.journal.write({'sage_axe_analytique': 'AXE', 'sage_section_analytique': 'REP-AREPR-ANAR-N'})
+        class7_account = self.env['account.account'].create({
+            'code': '799911', 'name': 'Prestations classe 7 (test)', 'account_type': 'income',
+        })
+        move = self._create_move(date(2027, 1, 15))
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.receivable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 120.0, 'credit': 0.0,
+            }),
+            (0, 0, {
+                'account_id': class7_account.id, 'name': 'Ligne produit',
+                'partner_id': False, 'debit': 0.0, 'credit': 120.0,
+            }),
+        ]
+        operations = move._sage_build_journal_entry_lines('session')
+        self.assertEqual(len(operations), 3, "ligne tiers + ligne G classe 7 + ligne A classe 7")
+
+        g_line = next(op for op in operations if op['compteGeneral'] == '799911' and op['typeCompte'] == 'G')
+        a_line = next(op for op in operations if op['compteGeneral'] == '799911' and op['typeCompte'] == 'A')
+        self.assertEqual(a_line['sens'], g_line['sens'])
+        self.assertEqual(a_line['montant'], g_line['montant'])
+        self.assertEqual(a_line['axeAnalytique'], 'AXE')
+        self.assertEqual(a_line['sectionAnalytique'], 'REP-AREPR-ANAR-N')
+        self.assertNotIn('compteAuxiliaire', a_line)
+        self.journal.write({'sage_axe_analytique': False, 'sage_section_analytique': False})
+
+    def test_analytic_line_requires_journal_defaults(self):
+        class7_account = self.env['account.account'].create({
+            'code': '799912', 'name': 'Prestations classe 7 sans défaut (test)', 'account_type': 'income',
+        })
+        move = self._create_move(date(2027, 1, 15))
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.receivable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 120.0, 'credit': 0.0,
+            }),
+            (0, 0, {
+                'account_id': class7_account.id, 'name': 'Ligne produit',
+                'partner_id': False, 'debit': 0.0, 'credit': 120.0,
+            }),
+        ]
+        with self.assertRaises(UserError):
+            move._sage_build_journal_entry_lines('session')
 
     def test_compte_auxiliaire_only_on_collectif_line(self):
         """Odoo propage `partner_id` sur toutes les lignes d'une facture (pas seulement la ligne
@@ -144,16 +225,142 @@ class TestSageConnector(TransactionCase):
                 'partner_id': self.partner.id, 'debit': 0.0, 'credit': 120.0,
             }),
         ]
-        operations = move._sage_build_journal_entry_lines('session', 0)
+        operations = move._sage_build_journal_entry_lines('session')
         by_account = {op['compteGeneral']: op for op in operations}
         self.assertIn('compteAuxiliaire', by_account[self.receivable_account.code])
         self.assertEqual(by_account[self.receivable_account.code]['typeCompte'], 'X')
         self.assertNotIn('compteAuxiliaire', by_account[self.income_account.code])
         self.assertEqual(by_account[self.income_account.code]['typeCompte'], 'G')
 
+    def test_mode_paiement_from_partner_preferred_payment_method(self):
+        # `account.move.preferred_payment_method_line_id` lit déjà le bon sens (entrant pour une
+        # facture client, sortant pour une facture fournisseur) -- ajouté le 2026-12-11.
+        inbound_method_line = self.env['account.payment.method.line'].create({
+            'payment_method_id': self.env.ref('account.account_payment_method_manual_in').id,
+            'journal_id': self.journal.id,
+            'sage_mode_paiement': 'VIR',
+        })
+        self.partner.with_company(self.company).property_inbound_payment_method_line_id = inbound_method_line
+        sale_journal = self.env['account.journal'].search([
+            ('type', '=', 'sale'), ('company_id', '=', self.company.id),
+        ], limit=1)
+        move = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'journal_id': sale_journal.id,
+            'partner_id': self.partner.id, 'date': date(2027, 1, 15),
+        })
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.receivable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 120.0, 'credit': 0.0,
+            }),
+            (0, 0, {
+                'account_id': self.income_account.id, 'name': 'Ligne produit',
+                'partner_id': False, 'debit': 0.0, 'credit': 120.0,
+            }),
+        ]
+        operations = move._sage_build_journal_entry_lines('session')
+        by_account = {op['compteGeneral']: op for op in operations}
+        self.assertEqual(by_account[self.receivable_account.code]['modePaiement'], 'VIR')
+        self.assertNotIn('modePaiement', by_account[self.income_account.code])
+
+    def test_mode_paiement_omitted_without_sage_mapping(self):
+        move = self._create_move(date(2027, 1, 15), with_lines=True)
+        operations = move._sage_build_journal_entry_lines('session')
+        for op in operations:
+            self.assertNotIn('modePaiement', op)
+
+    def test_profil_tva_on_ht_line_with_single_tax(self):
+        # Le profil HT (`sage_profil_tva_ht`, sur `account.tax`) -- ajouté le 2026-12-11.
+        # `move_type: 'entry'` (comme `_create_move`) : une facture (`in_invoice`) recalcule
+        # automatiquement ses lignes de taxe à l'écriture de `tax_ids`, en conflit avec des
+        # lignes construites à la main -- une écriture diverse n'a pas ce recalcul.
+        tax = self.env['account.tax'].create({
+            'name': 'TVA test déductible', 'amount_type': 'percent', 'amount': 0.0,
+            'type_tax_use': 'purchase', 'sage_profil_tva_ht': 'TDITN',
+        })
+        move = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self.journal.id,
+            'partner_id': self.partner.id, 'date': date(2027, 1, 15),
+        })
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.income_account.id, 'name': 'Ligne HT',
+                'tax_ids': [(6, 0, [tax.id])], 'debit': 0.0, 'credit': 100.0,
+            }),
+            (0, 0, {
+                'account_id': self.payable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 100.0, 'credit': 0.0,
+            }),
+        ]
+        operations = move._sage_build_journal_entry_lines('session')
+        ht_op = next(op for op in operations if op['compteGeneral'] == self.income_account.code)
+        self.assertEqual(ht_op['profilTVA'], 'TDITN')
+
+    def test_profil_tva_on_tax_line_via_repartition_line(self):
+        # Le profil de la ligne de TVA elle-même (`sage_profil_tva`, sur
+        # `account.tax.repartition.line`) -- peut différer du profil HT (ex. TVA
+        # intracommunautaire autoliquidée, déductible ≠ collecté pour une même taxe).
+        tax = self.env['account.tax'].create({
+            'name': 'TVA test autoliquidée', 'amount_type': 'percent', 'amount': 20.0,
+            'type_tax_use': 'purchase',
+        })
+        tax_repartition_line = tax.invoice_repartition_line_ids.filtered(
+            lambda l: l.repartition_type == 'tax',
+        )
+        tax_repartition_line.sage_profil_tva = 'TCITN2'
+        tva_account = self.env['account.account'].create({
+            'code': 'SAGE445714', 'name': 'TVA collectée intracom (test)', 'account_type': 'liability_current',
+        })
+        move = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self.journal.id,
+            'partner_id': self.partner.id, 'date': date(2027, 1, 15),
+        })
+        move.line_ids = [
+            (0, 0, {
+                'account_id': tva_account.id, 'name': 'Ligne TVA collectée',
+                'tax_repartition_line_id': tax_repartition_line.id, 'debit': 0.0, 'credit': 20.0,
+            }),
+            (0, 0, {
+                'account_id': self.payable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 20.0, 'credit': 0.0,
+            }),
+        ]
+        operations = move._sage_build_journal_entry_lines('session')
+        tva_op = next(op for op in operations if op['compteGeneral'] == 'SAGE445714')
+        self.assertEqual(tva_op['profilTVA'], 'TCITN2')
+
+    def test_profil_tva_omitted_and_logged_when_multiple_taxes(self):
+        tax1 = self.env['account.tax'].create({
+            'name': 'TVA test 1', 'amount_type': 'percent', 'amount': 0.0,
+            'type_tax_use': 'purchase', 'sage_profil_tva_ht': 'TDITN',
+        })
+        tax2 = self.env['account.tax'].create({
+            'name': 'TVA test 2', 'amount_type': 'percent', 'amount': 0.0,
+            'type_tax_use': 'purchase', 'sage_profil_tva_ht': 'AUTRE',
+        })
+        move = self.env['account.move'].create({
+            'move_type': 'entry', 'journal_id': self.journal.id,
+            'partner_id': self.partner.id, 'date': date(2027, 1, 15),
+        })
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.income_account.id, 'name': 'Ligne HT',
+                'tax_ids': [(6, 0, [tax1.id, tax2.id])], 'debit': 0.0, 'credit': 100.0,
+            }),
+            (0, 0, {
+                'account_id': self.payable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 100.0, 'credit': 0.0,
+            }),
+        ]
+        with self.assertLogs('odoo.addons.sage_connector.models.account_move', level='WARNING') as log_ctx:
+            operations = move._sage_build_journal_entry_lines('session')
+        ht_op = next(op for op in operations if op['compteGeneral'] == self.income_account.code)
+        self.assertNotIn('profilTVA', ht_op)
+        self.assertTrue(any('profilTVA omitted' in m for m in log_ctx.output))
+
     def test_journal_entry_lines_empty_without_lines(self):
         move = self._create_move(date(2027, 1, 15), with_lines=False)
-        self.assertEqual(move._sage_build_journal_entry_lines('session', 0), [])
+        self.assertEqual(move._sage_build_journal_entry_lines('session'), [])
 
     def test_libelle_ecriture_truncated_to_sage_limit(self):
         long_name = 'X' * 200
@@ -168,7 +375,7 @@ class TestSageConnector(TransactionCase):
                 'partner_id': False, 'debit': 0.0, 'credit': 120.0,
             }),
         ]
-        operations = move._sage_build_journal_entry_lines('session', 0)
+        operations = move._sage_build_journal_entry_lines('session')
         receivable_op = next(op for op in operations if op['compteGeneral'] == self.receivable_account.code)
         self.assertEqual(len(receivable_op['libelleEcriture']), account_move_module.SAGE_LIBELLE_MAX_LENGTH)
 
@@ -247,6 +454,57 @@ class TestSageConnector(TransactionCase):
         move.invalidate_recordset()
         self.assertEqual(move.sage_sync_status, 'sent')
 
+    def test_process_pending_batch_marks_sent_despite_sage_own_piece_number(self):
+        # Sur ce dossier Sage, le message de succès cite un numéro généré par Sage, pas le
+        # `numeroPiece` envoyé (constaté en bac à sable le 2026-12-10/11, SPEC.md §6.3.4) -- la
+        # pièce doit tout de même être marquée `sent` : un `$batch` par pièce désormais, la seule
+        # présence d'un message de succès suffit, pas besoin de corréler nommément.
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        fake_result = {
+            '$resources': [
+                {'$httpMethod': 'EXEC', '$messages': ["Enregistrement pièce n° TSM-2026-11-VT-00005"]},
+            ],
+        }
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.return_value = fake_result
+            self.env['account.move']._sage_process_pending_batch()
+        move.invalidate_recordset()
+        self.assertEqual(move.sage_sync_status, 'sent')
+
+    def test_process_pending_batch_one_rejected_piece_does_not_block_the_other(self):
+        # Un `$batch` distinct par pièce (corrigé le 2026-12-11, SPEC.md §6.2.1 point 3) : le rejet
+        # de l'une n'a plus aucun effet sur l'autre, chacune a son propre appel. L'ordre de
+        # traitement par `_sage_process_pending_batch` n'est pas garanti (ordre par défaut de
+        # `search()`, pas forcément l'ordre de création) -- on identifie donc chaque appel par le
+        # `numeroPiece` qu'il porte plutôt que de supposer un ordre.
+        move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        move2 = self._create_move(date(2027, 1, 16), with_lines=True, post=True)
+        rejected_result = {
+            '$resources': [
+                {'$httpMethod': 'EXEC', '$messages': [
+                    "Erreur d'importation : lignes 1-:1",
+                    "Le solde de la pièce %s doit être nul." % move1.name,
+                ]},
+            ],
+        }
+        sent_result = {
+            '$resources': [
+                {'$httpMethod': 'EXEC', '$messages': ["Enregistrement pièce n° TSM-2026-11-VT-00005"]},
+            ],
+        }
+
+        def fake_batch(operations):
+            numeros_piece = {op['numeroPiece'] for op in operations if 'numeroPiece' in op}
+            return rejected_result if str(move1.id) in numeros_piece else sent_result
+
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.side_effect = fake_batch
+            self.env['account.move']._sage_process_pending_batch()
+        move1.invalidate_recordset()
+        move2.invalidate_recordset()
+        self.assertEqual(move1.sage_sync_status, 'to_send')
+        self.assertEqual(move2.sage_sync_status, 'sent')
+
     def test_process_pending_batch_keeps_rejected_piece_as_to_send(self):
         move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         fake_result = {
@@ -272,19 +530,37 @@ class TestSageConnector(TransactionCase):
         move.invalidate_recordset()
         self.assertEqual(move.sage_sync_status, 'to_send')
 
-    def test_process_pending_batch_groups_several_moves_in_one_session(self):
+    def test_process_pending_batch_sends_one_batch_per_piece(self):
+        # L'ordre de traitement n'est pas garanti (cf. test ci-dessus) -- on retrouve chaque appel
+        # par le `numeroPiece` qu'il porte plutôt que de supposer l'ordre des appels.
         move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         move2 = self._create_move(date(2027, 1, 16), with_lines=True, post=True)
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
             mocked_client_cls.return_value.batch.return_value = {'$resources': []}
             self.env['account.move']._sage_process_pending_batch()
-        operations = mocked_client_cls.return_value.batch.call_args.args[0]
-        session_ops = [op for op in operations if op.get('$url') == 'cptimport/tsessionimport']
-        exec_ops = [op for op in operations if op.get('$httpMethod') == 'EXEC']
-        line_ops = [op for op in operations if op.get('$url') == 'cptimport/timportecritures']
-        self.assertEqual(len(session_ops), 1, "Un seul lot = une seule session partagée")
-        self.assertEqual(len(exec_ops), 1)
-        self.assertEqual(len(line_ops), 4, "2 lignes par move x 2 moves")
+        self.assertEqual(
+            mocked_client_cls.return_value.batch.call_count, 2,
+            "Un `$batch` distinct par pièce, plus de lot partagé (SPEC.md §6.2.1 point 3)",
+        )
+        calls_by_piece = {}
+        for call in mocked_client_cls.return_value.batch.call_args_list:
+            operations = call.args[0]
+            numeros_piece = {op['numeroPiece'] for op in operations if 'numeroPiece' in op}
+            self.assertEqual(len(numeros_piece), 1, "Un seul numeroPiece par appel, jamais mélangé")
+            calls_by_piece[numeros_piece.pop()] = operations
+
+        for move in (move1, move2):
+            operations = calls_by_piece[str(move.id)]
+            session_ops = [op for op in operations if op.get('$url') == 'cptimport/tsessionimport']
+            exec_ops = [op for op in operations if op.get('$httpMethod') == 'EXEC']
+            line_ops = [op for op in operations if op.get('$url') == 'cptimport/timportecritures']
+            self.assertEqual(len(session_ops), 1)
+            self.assertEqual(len(exec_ops), 1)
+            self.assertEqual(len(line_ops), 2, "2 lignes pour ce move, aucune d'un autre move")
+            self.assertTrue(
+                session_ops[0]['Caption'].startswith(move.name),
+                "Caption de session préfixée par le numéro de pièce (demandé explicitement)",
+            )
 
     # ------------------------------------------------------------------
     # Suppression (§6.2.2)
@@ -628,7 +904,7 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_contract_code': 'MC2I',
+            'sage_etablissement_code': 'MC2I',
         })
         client = SDataClient(self.env)
         fake_response = type('FakeResponse', (), {
@@ -644,7 +920,7 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_contract_code': 'MC2I',
+            'sage_etablissement_code': 'MC2I',
         })
         client = SDataClient(self.env)
         # Reproduit le cas observé en prod : session + plusieurs lignes en succès (201), suivies
@@ -670,7 +946,7 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_contract_code': 'MC2I',
+            'sage_etablissement_code': 'MC2I',
         })
         client = SDataClient(self.env)
         # Reproduit un rollback de $batch (toutes les opérations réussies individuellement, mais
@@ -702,7 +978,7 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'SUPER-SECRET-TOKEN',
-            'sage_contract_code': 'MC2I',
+            'sage_etablissement_code': 'MC2I',
         })
         client = SDataClient(self.env)
         command = client._as_curl_command(

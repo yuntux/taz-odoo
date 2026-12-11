@@ -26,6 +26,7 @@ Voir SPEC.md à la racine du module pour le détail fonctionnel et les points en
         'views/res_config_settings_views.xml',
         'views/account_journal_views.xml',
         'views/account_move_views.xml',
+        'views/account_tax_views.xml',
         'views/res_partner_views.xml',
         'wizards/sage_partner_resolve_wizard_views.xml',
     ],

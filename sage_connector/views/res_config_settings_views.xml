@@ -18,16 +18,8 @@
                                 <field name="sage_api_token" password="True" />
                             </div>
                             <div class="row mt16">
-                                <label for="sage_contract_code" class="col-lg-5 o_light_label" />
-                                <field name="sage_contract_code" />
-                            </div>
-                            <div class="row mt16">
                                 <label for="sage_etablissement_code" class="col-lg-5 o_light_label" />
                                 <field name="sage_etablissement_code" />
-                            </div>
-                            <div class="row mt16">
-                                <label for="sage_compte_equilibre" class="col-lg-5 o_light_label" />
-                                <field name="sage_compte_equilibre" />
                             </div>
                         </div>
                     </setting>

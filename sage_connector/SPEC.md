@@ -16,7 +16,10 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
 2. Pourquoi `411DIOR` porte le SIREN mais pas le SIRET → §3
 3. Existe-t-il un champ/mécanisme pour enregistrer le SIRET complet (14 chiffres), vu la
    troncature à 9 chiffres constatée à la création → §7.3.1
-4. Token API scopé société `TSMN` vs `MC2I` (notion de société manquante dans le dossier) → §4
+4. Token API scopé société `TSMN` vs `MC2I` — **résolu par test en direct le 2026-12-10/11** : un
+   `$batch` complet vers `.../sdata/TSMN/$batch` avec `etablissement: "TSMN"` a créé la pièce avec
+   succès (HTTP 201 + `$messages`), avec le même token qu'auparavant → §4 ; reste à vérifier avec
+   Mercuria/le support Sage si l'"Interlocuteur user-api TSMN" créé en effet de bord doit être nettoyé
 5. Type de pièce pour un avoir fournisseur intragroupe (`FFI` ou `AF`), critère de choix entre
    `FFM`/`FFS`/`FFTVA` → §6.3.2
 6. Un même tiers doit-il avoir deux `TTiers` séparés par rôle (`411`/`401`), ou un seul `TTiers`
@@ -24,11 +27,19 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
 7. Longueur maximale du champ `code` côté Sage → §7.4.4
 8. "Matricule" pour les personnes physiques (champ Odoo et champ Sage non identifiés), noms
    exacts des champs `nom`/`prenom` → §4 / §7.4.2
-9. Existe-t-il un champ TVA à envoyer sur une ligne d'écriture (`codeTVA`/`compteTVA`) ? → §6.3.2
-10. `CompteEquilibre` est-il structurellement obligatoire à l'appel, indépendamment de l'équilibre
-    réel des lignes ? → §5.2
+9. ~~Existe-t-il un champ TVA à envoyer sur une ligne d'écriture ?~~ **Implémenté le 2026-12-11** :
+   `profilTVA`, via deux nouveaux champs (`account.tax.sage_profil_tva_ht`,
+   `account.tax.repartition.line.sage_profil_tva`) → §6.3.2 / §5.3
+10. ~~`CompteEquilibre` est-il structurellement obligatoire à l'appel ?~~ **Résolu par test en
+    direct le 2026-12-10/11** : un `$batch` complet sans `CompteEquilibre`, avec des lignes
+    équilibrées, a été accepté (HTTP 201 + pièce enregistrée) → §9.2 — le champ (et
+    `sage_compte_equilibre`) a été **supprimé entièrement le 2026-12-11** (demande explicite, pas
+    seulement laissé vide) → §6.3.1.
 11. `external_auxiliary_code` : à confirmer avec Groupe AF qu'il n'est plus utilisé par un
     processus externe, avant de le supprimer → §4
+12. ~~🔴 Bug confirmé, bloquant avant mise en prod~~ **Corrigé le 2026-12-11** : le message de
+    succès Sage ne cite pas le `numeroPiece` envoyé mais un numéro généré par Sage → résolu en
+    passant à un `$batch` distinct par pièce (plus besoin de corréler) → §6.2.1 point 3/§6.3.4
 
 ### 0.2 TODO technique (pas de réponse externe nécessaire)
 
@@ -36,7 +47,33 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
 2. `montantEnDevise` multi-devise (distinct de `montant` si devise pièce ≠ devise société) → §6.3.2
 3. Table de correspondance pays ISO → Sage au-delà de la France → §7.3.1
 4. Un `PUT` partiel sans `code` est-il accepté par Sage (mise à jour tiers) ? → §7.3.1
-5. Ajouter un état `error` visible dans `sage_sync_status` ? → §6.1
+5. Ajouter un état `error` visible dans `sage_sync_status` ? → §6.1 — renforcé par le test §9.1 du
+   2026-12-11 : une pièce rejetée en doublon par Sage n'est aujourd'hui pas détectable nommément
+   (le message cite le numéro Sage, pas le `numeroPiece` envoyé) et reste `to_send`, retentée à
+   l'infini sans jamais alerter personne. **Atténué partiellement le 2026-12-11** par
+   `tracking=True` sur le champ (chatter) — un humain peut maintenant voir qu'une pièce oscille
+   anormalement entre `to_send`/`sent` au fil des passages, mais ça reste une consultation manuelle,
+   pas une alerte active : ne remplace pas un véritable état `error`.
+6. ~~**Ligne(s) d'analytique**~~ **Implémenté le 2026-12-11** : une ligne d'écriture sur un compte
+   de classe 6/7 (clarifié par l'utilisateur : **aucun rapport avec l'analytique Odoo**, c'est une
+   valeur technique par défaut exigée par Sage, cf. §6.3.2) est désormais suivie d'une seconde
+   ligne portant `typeCompte: "A"`, avec `axeAnalytique`/`sectionAnalytique` repris de deux
+   nouveaux champs sur le journal (`sage_axe_analytique`, `sage_section_analytique`, §5.1).
+   Extensible à la classe 2 (immobilisations) en ajoutant `'2'` à
+   `SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES`. Si le journal n'a pas ces deux champs renseignés alors
+   qu'une ligne classe 6/7 se présente : construction de la pièce en échec (`UserError`), cohérent
+   avec le choix fait sur `CompteEquilibre` (préférer l'échec visible à l'envoi d'une donnée
+   incomplète).
+7. ~~`sage_contract_code` potentiellement redondant avec `sage_etablissement_code`~~ **Confirmé et
+   supprimé le 2026-12-11** : vérifié par l'utilisateur pour tous les établissements du dossier.
+   Le segment d'URL SData est désormais dérivé de `sage_etablissement_code`, `sage_contract_code`
+   n'existe plus → §5.2.
+8. ~~`modePaiement` implémenté le 2026-12-11 mais sans vue dédiée~~ **Vue ajoutée le 2026-12-11** :
+   `account.payment.method.line` n'ayant pas de formulaire standard, `sage_mode_paiement` est
+   exposé comme colonne supplémentaire dans les deux listes éditables inline déjà présentes sur la
+   fiche journal (onglets "Paiements entrants"/"Paiements sortants"), via deux `xpath` dans
+   `views/account_journal_views.xml` ciblant `payment_account_id` par page (`inbound_payment_settings`
+   / `outbound_payment_settings`).
 
 ### 0.3 Vérifications bac à sable avant mise en prod
 
@@ -185,7 +222,7 @@ modifie ou supprime manuellement une écriture envoyée :
   Sage, paramétrer quels comptes généraux sont "auxiliarisables" (acceptent un `compteAuxiliaire`,
   cf. `typeCompte: "X"` en §6.3.2), faute de quoi l'envoi échouera sur les comptes concernés.
 - **Point bloquant découvert en bac à sable (§0.1 ; 2026-11-08) : notion de "société" manquante.** Le
-  dossier Sage `MC2I` (= `sage_contract_code`) contient en réalité **plusieurs sociétés**
+  dossier Sage `MC2I` contient en réalité **plusieurs sociétés**
   (IHM Sage : Paramètres > Fichiers de base > Sociétés — `IDTO`, `MC2I`, `MC2IBELGIUM`, `MDEV`,
   `MGDE`, `MGIN`, `MINV`, `OGUR`, **`TSMN` = Tasmane**), chacune avec ses propres établissements et
   codes `typePiece`. Le token API actuel est rattaché par défaut à la société `MC2I` (homonyme du
@@ -196,10 +233,13 @@ modifie ou supprime manuellement une écriture envoyée :
   — le ciblage de société semble être une propriété de l'interlocuteur/token API utilisé, pas un
   champ du payload : changer le `contrat` dans l'URL vers `TSMN` a d'ailleurs **créé automatiquement
   un nouvel "Interlocuteur user-api TSMN" pour la société TSMN** (effet de bord constaté, à
-  vérifier avec Mercuria/le support Sage s'il faut le nettoyer). **À demander à Mercuria avant de
-  poursuivre les tests en prod** : existe-t-il déjà un token API dédié à la société TSMN (sinon il
-  faut en faire créer un proprement), et confirmer que `sage_api_token` doit être remplacé par
-  celui-ci plutôt que le token actuel scopé sur MC2I.
+  vérifier avec Mercuria/le support Sage s'il faut le nettoyer).
+  **Résolu par test en direct le 2026-12-10/11 (§0.1 point 4)** : un `$batch` complet vers
+  `.../sdata/TSMN/$batch` avec `etablissement: "TSMN"`, **avec le même token qu'auparavant**, a été
+  accepté (HTTP 201, pièce `TSM-2026-11-VT-00005` enregistrée) — le blocage initialement observé le
+  2026-11-08 ne se reproduit plus, pas besoin d'un token dédié à TSMN. Reste seulement à confirmer
+  avec Mercuria/le support Sage si l'"Interlocuteur user-api TSMN" créé en effet de bord doit être
+  nettoyé.
 - "Matricule" pour les particuliers : ni le champ Odoo, ni le champ Sage ne sont identifiés.
 - Stratégie d'attribution d'un code à la création d'un nouveau tiers côté Sage : à définir (cf. §7.4).
 - **`res.partner.external_auxiliary_code`** (`taz-common/models/res_partner.py`) : champ hérité de
@@ -221,33 +261,43 @@ modifie ou supprime manuellement une écriture envoyée :
 | Champ | Type | Rôle |
 |---|---|---|
 | `sage_sync_date_start` | Date | Active l'export vers Sage pour ce journal **et** sert de seuil : seules les pièces dont la date de comptabilisation (`move.date`) est strictement postérieure à cette date sont concernées. Vide = journal non concerné par le connecteur. **Remplace le booléen d'activation initialement prévu** — la présence de la date est elle-même l'activation, pas de risque d'incohérence coche/date (cf. décision du 2026-11-xx). |
-| `sage_sync_date_end` | Date | Optionnelle. Si renseignée, seules les pièces dont la date de comptabilisation est strictement antérieure à cette date restent concernées (permet de clore une fenêtre de synchro, ex. bascule vers un autre système). Vide = pas de borne haute. |
+| `sage_sync_date_end` | Date | Optionnelle. Si renseignée, seules les pièces dont la date de comptabilisation est strictement antérieure à cette date restent concernées (permet de clore une fenêtre de synchro, ex. bascule vers un autre système). Vide = pas de borne haute. Contrainte (`_check_sage_sync_dates`, ajoutée le 2026-12-11) : si renseignée, `sage_sync_date_start` doit l'être aussi, et `sage_sync_date_end` doit être strictement postérieure à `sage_sync_date_start`. |
 | `sage_journal_code` | Char | Code journal Sage (`codeJournal`). **Remplace** l'usage de `journal_id.code` tel quel — on ne suppose plus que le code journal Odoo correspond au code Sage. |
+| `sage_axe_analytique` | Char | **Ajouté le 2026-12-11.** Valeur par défaut du champ Sage `axeAnalytique`, envoyée sur toute ligne d'écriture de ce journal portant un compte de classe 6/7 (cf. §6.3.2) — **sans aucun rapport avec l'analytique Odoo** (clarifié explicitement par l'utilisateur : c'est une contrainte technique Sage, pas une ventilation comptable). |
+| `sage_section_analytique` | Char | **Ajouté le 2026-12-11.** Idem pour le champ Sage `sectionAnalytique`. |
+
+### 5.1 bis `account.payment.method.line` (surcharge)
+
+| Champ | Type | Rôle |
+|---|---|---|
+| `sage_mode_paiement` | Char | **Ajouté le 2026-12-11.** Valeur Sage du champ `modePaiement` pour les pièces utilisant cette méthode de paiement (une ligne par méthode : virement, prélèvement, LCR...) — lu via `move.preferred_payment_method_line_id` (champ standard Odoo, cf. §6.3.2). Éditable depuis la fiche journal, onglets "Paiements entrants"/"Paiements sortants" (`account.payment.method.line` n'ayant pas de formulaire standard, cf. `views/account_journal_views.xml`). |
 
 ### 5.2 `res.company` (surcharge)
 
 | Champ | Type | Rôle |
 |---|---|---|
 | `sage_api_endpoint` | Char | URL de base de l'API Sage (ex: `https://mc2i-compta-prd.em.cloud-by-sage.fr`). |
-| `sage_api_token` | Char | Token Bearer. |
-| `sage_contract_code` | Char | **Contrat SData** dans l'URL (`MC2I` dans `.../sdata/MC2I/...`). |
-| `sage_etablissement_code` | Char | Valeur du champ `etablissement`, requis dans chaque ligne d'écriture (ex. officiel : `"ETS1-S01"`) — identifiant *comptable* interne à Sage, distinct du contrat ci-dessus. |
-| `sage_compte_equilibre` | Char | **Laissé vide par défaut, par choix délibéré** (cf. décision ci-dessous) : champ de secours pour `CompteEquilibre`, à ne renseigner que si Mercuria confirme qu'il est structurellement obligatoire à l'appel API même pour des écritures déjà équilibrées. **Remonté au niveau société** (plutôt que par journal) si jamais renseigné : un seul lot peut ainsi mélanger plusieurs journaux dans une même session sans ambiguïté. |
+| `sage_api_token` | Char | Token Bearer. Vidé par `data/neutralize.sql` (convention Odoo standard, détecté automatiquement par chemin, pas de déclaration manifest nécessaire) — une copie de base neutralisée ne doit jamais pouvoir appeler l'API réelle. |
+| `sage_etablissement_code` | Char | Valeur du champ `etablissement`, requis dans chaque ligne d'écriture (ex. officiel : `"ETS1-S01"`). **Sert aussi de segment d'URL SData** depuis le 2026-12-11 (`.../sdata/<sage_etablissement_code>/...`) — `sage_contract_code` (champ séparé jusque-là) a été **supprimé** : test en direct confirmé par l'utilisateur sur tous les établissements du dossier, l'URL utilise toujours la même valeur que `etablissement`, les deux champs étaient redondants. |
 
-**Décision : ne pas alimenter `CompteEquilibre` par défaut.** Les lignes qu'on envoie proviennent
-directement du solde réel des `account.move.line` d'une facture *posted* — par construction Odoo,
-elles sont déjà et toujours strictement équilibrées (débit = crédit). Un compte d'équilibre actif
+~~`sage_compte_equilibre`~~ **Supprimé le 2026-12-11** (demande explicite) avec le champ
+`CompteEquilibre` qu'il alimentait côté Sage (§6.3.1) : les lignes envoyées proviennent directement
+du solde réel des `account.move.line` d'une facture *posted* — par construction Odoo, elles sont
+déjà et toujours strictement équilibrées (débit = crédit), et un compte d'équilibre actif
 absorberait silencieusement un écart en cas de bug de mapping (ex. une ligne oubliée, un problème
-d'arrondi multi-devise) au lieu de le faire échouer bruyamment — **on préfère que ça plante** plutôt
-que de masquer une erreur de construction de l'écriture. Laisser `sage_compte_equilibre` vide est
-donc la position par défaut assumée, pas juste une valeur non encore renseignée.
+d'arrondi multi-devise) au lieu de le faire échouer bruyamment. **Confirmé non structurellement
+obligatoire par test en direct le 2026-12-10/11** (cf. §9.2) : un `$batch` complet sans ce champ,
+avec des lignes équilibrées, a été accepté (HTTP 201, pièce enregistrée).
 
-**Point ouvert restant, uniquement technique (§0.1)** : si Mercuria confirme que le champ `CompteEquilibre`
-est **obligatoire à l'appel** (la session d'import est refusée sans lui, indépendamment de
-l'équilibre réel des lignes), il faudra trouver une autre solution qu'un compte fonctionnel
-"attrape-tout" — ex. un compte dédié explicitement surveillé pour ne **jamais** recevoir de
-mouvement réel (toute écriture dessus = alerte), plutôt qu'un vrai compte de suspense qui
-absorberait les écarts sans que personne ne s'en aperçoive.
+### 5.3 `account.tax` / `account.tax.repartition.line` (surcharges)
+
+| Champ | Modèle | Type | Rôle |
+|---|---|---|---|
+| `sage_profil_tva_ht` | `account.tax` | Char | **Ajouté le 2026-12-11.** Profil Sage (`profilTVA`) pour la ligne HT (classe 6/7) portant cette taxe. Éditable dans le formulaire de la taxe, onglet "Advanced Options" (`views/account_tax_views.xml`). |
+| `sage_profil_tva` | `account.tax.repartition.line` | Char | **Ajouté le 2026-12-11.** Profil Sage pour la ligne de TVA générée par cette répartition précise (déductible/collecté peuvent différer pour une même taxe). Éditable dans la liste des répartitions, à l'intérieur du formulaire de la taxe. |
+
+Les deux sont optionnels (cf. §6.3.2) — aucune construction en échec si absents, contrairement à
+l'axe/section analytique du journal.
 
 ---
 
@@ -261,7 +311,7 @@ perdu : anciennement éclaté entre "Modèle" 5.1, "Faits générateurs" 6, "Map
 
 | Champ | Type | Valeurs |
 |---|---|---|
-| `sage_sync_status` | Selection | `to_send` (À envoyer), `sent` (Envoyé), `to_update` (À mettre à jour). Vide/`False` = jamais concerné (journal non coché, ou pas encore validé). |
+| `sage_sync_status` | Selection | `to_send` (À envoyer), `sent` (Envoyé), `to_update` (À mettre à jour). Vide/`False` = jamais concerné (journal non coché, ou pas encore validé). **`tracking=True` ajouté le 2026-12-11** (demandé explicitement) : chaque changement de valeur est tracé dans le chatter de la pièce (`account.move` hérite déjà de `mail.thread` côté cœur Odoo, aucun ajout d'héritage nécessaire) — qui/quand/ancienne→nouvelle valeur, visible sans avoir à consulter les logs serveur. |
 
 Pas de valeur `error` dans la sélection : un envoi en échec **ne change pas** le statut (la pièce
 reste `to_send` et sera retentée au prochain déclencheur — prochaine validation d'une autre pièce
@@ -299,40 +349,45 @@ Déclenché sur l'action de validation (passage en `posted`).
 2. **Statut** :
    - si `sage_sync_status` est vide → passer à `to_send` ;
    - si `sage_sync_status == 'sent'` → passer à `to_update`.
-3. **Envoi groupé** (porte sur TOUTES les pièces en attente **de la société courante**, pas
-   seulement celle qu'on vient de valider — filtré par `company_id` depuis le correctif du
-   2026-11-08 : un seul client Sage, lié à `env.company`, est construit pour tout le lot, il ne doit
-   pas mélanger des pièces d'autres sociétés ayant chacune leur propre contrat/endpoint) :
+3. **Envoi** (porte sur TOUTES les pièces en attente **de la société courante**, pas seulement
+   celle qu'on vient de valider — filtré par `company_id` depuis le correctif du 2026-11-08 : un
+   seul client Sage, lié à `env.company`, est réutilisé pour toutes, il ne doit pas mélanger des
+   pièces d'autres sociétés ayant chacune leur propre contrat/endpoint) :
    - rechercher tous les `account.move` avec `sage_sync_status == 'to_send'` (tous journaux
      activés confondus, société courante) ;
-   - construire une session d'import unique contenant les lignes (`account.move.line`) de
-     *toutes* ces pièces ; **une pièce dont la construction des lignes échoue (donnée incohérente)
-     est exclue du lot et loguée, sans bloquer l'envoi des autres** (corrigé le 2026-11-08 — avant
-     ce correctif, une seule pièce malformée empêchait l'envoi de tout le lot du jour, y compris les
-     pièces valides) ;
-   - nommer la session `AAAAMMJJHHMMSSmmm` (date+heure+milliseconde) concaténé à un UUID, pour une
-     unicité garantie. **Cet identifiant doit être strictement identique aux 3 endroits de la
-     trame** : `Caption` de la session, `codeSessionInf` et `codeSessionSup` de l'exécution.
-   - envoyer. Lire la réponse — **le lot n'est PAS tout-ou-rien** (correction suite à l'exemple
-     officiel ajouté en §6.3.4 : l'exécution accepte/rejette chaque pièce indépendamment, même en
-     `$batch` `atomic`, puisque l'exécution métier se fait après le `commit` de la transaction) :
-     - parser les `$messages` de la ressource `EXEC` pièce par pièce (cf. §6.3.4 pour le format exact
-       observé) ;
-     - pièce mentionnée dans un message de succès ("Enregistrement pièce n° ...") → `sent` ;
-     - pièce mentionnée dans un message d'erreur → reste `to_send`, erreur loguée pour cette pièce
-       précisément (pas pour tout le lot) ;
-     - pièce absente de tout message → reste `to_send` par prudence, avertissement logué (statut
-       indéterminé, ne pas supposer un succès) ;
-     - si l'appel échoue entièrement (erreur réseau, timeout, HTTP non-200 sur le batch lui-même) :
-       aucune pièce ne change de statut, toutes restent `to_send`.
-   - **`cr.commit()` immédiat après écriture des statuts** (corrigé le 2026-11-08, audit) :
-     l'opération EXEC porte son propre `$transaction: ["commit"]` (§6.3.4) — Sage l'applique donc de
-     façon définitive et immédiate, indépendamment de la transaction Odoo en cours. Sans commit
-     explicite côté Odoo juste après avoir écrit `sent`/`to_send` sur les pièces, un rollback Odoo
-     ultérieur (ex. plus haut dans l'appelant de `action_post`) referait disparaître la trace de
-     l'envoi alors qu'il est déjà irréversible sur Sage, et la pièce serait renvoyée en double au
-     prochain passage. Le commit est inhibé en mode test (`_can_commit()`, même garde que le cœur
-     Odoo utilise pour ce genre d'appel externe irréversible).
+   - **un `$batch` complet (session + lignes + exécution) distinct par pièce** (revu le
+     2026-12-11, demande explicite — avant, toutes les pièces en attente étaient concaténées dans
+     une seule session/un seul `$batch`). Conséquences voulues de ce choix :
+     - **une pièce malformée ou rejetée par Sage n'affecte plus aucune autre pièce** (déjà vrai
+       pour la construction des lignes depuis le 2026-11-08, désormais vrai aussi pour l'appel API
+       lui-même — avant, un rejet pouvait rester ambigu à attribuer dans un lot de plusieurs
+       pièces, cf. §6.3.4) ;
+     - **la lecture de la réponse est triviale** : comme un `$batch` ne concerne jamais qu'une
+       seule pièce, il n'y a plus besoin de corréler plusieurs pièces dans les mêmes `$messages`
+       (l'ancien design devait le faire, cf. l'historique en §6.3.4) — la seule présence d'un
+       message "Enregistrement pièce n° ..." dans la réponse de *cette* pièce suffit à la
+       marquer `sent` ; absence de ce message (rejet ou autre raison) → reste `to_send` ;
+     - **coût accepté** : N appels HTTP au lieu d'un seul pour N pièces en attente, au lieu d'une
+       seule session groupée.
+   - nommer chaque session `<numeroPiece>-AAAAMMJJHHMMSSmmm-UUID` — **préfixée par le numéro de
+     pièce** (demandé explicitement, 2026-12-11 : facilite le rapprochement d'une session Sage
+     avec sa pièce Odoo sans ouvrir le détail de l'écriture), suivi de date+heure+milliseconde et
+     d'un UUID pour une unicité garantie. **Cet identifiant doit être strictement identique aux 3
+     endroits de la trame** : `Caption` de la session, `codeSessionInf` et `codeSessionSup` de
+     l'exécution.
+   - si l'appel échoue entièrement pour une pièce (erreur réseau, timeout, HTTP non-200 sur le
+     `$batch` lui-même, construction des lignes qui échoue) : cette pièce reste `to_send`, les
+     autres pièces du lot (déjà traitées ou à traiter) ne sont pas affectées.
+   - **`cr.commit()` immédiat après écriture du statut, pièce par pièce** (corrigé le 2026-11-08,
+     audit ; adapté le 2026-12-11 au découpage par pièce) : l'opération EXEC porte son propre
+     `$transaction: ["commit"]` (§6.3.4) — Sage l'applique donc de façon définitive et immédiate,
+     indépendamment de la transaction Odoo en cours. Sans commit explicite côté Odoo juste après
+     avoir écrit `sent`/`to_send` sur **cette** pièce, un rollback Odoo ultérieur (ex. plus haut dans
+     l'appelant de `action_post`, ou lors du traitement d'une pièce suivante du même passage)
+     referait disparaître la trace de l'envoi alors qu'il est déjà irréversible sur Sage, et la
+     pièce serait renvoyée en double au prochain passage. Le commit est inhibé en mode test
+     (`_can_commit()`, même garde que le cœur Odoo utilise pour ce genre d'appel externe
+     irréversible).
 4. **Pièces en `to_update`** : rechercher les `account.move` avec `sage_sync_status == 'to_update'`.
    **Non implémenté, par choix définitif** (piste `PUT` explorée et écartée le 2026-11-08, détails
    ci-dessous) : ne rien tenter automatiquement pour ces pièces, les laisser visibles en `to_update`
@@ -389,8 +444,8 @@ Sur `unlink()`, **avant** d'appeler `super().unlink()` :
 
 | Champ Sage | Source Odoo / valeur |
 |---|---|
-| `Caption` | `AAAAMMJJHHMMSSmmm` + UUID, généré au moment de l'envoi groupé (un seul par lot, pas par facture) |
-| `CompteEquilibre` | **Omis par défaut** (cf. décision en §5.2 : on veut que ça plante si une écriture n'est pas équilibrée, pas qu'un compte d'équilibre absorbe l'écart en silence). Si jamais `company.sage_compte_equilibre` est renseigné (cas exceptionnel, Mercuria aurait confirmé le champ obligatoire à l'appel) : `{"$url": "TCompteGeneral(codeCompte eq '<company.sage_compte_equilibre>')"}`. |
+| `Caption` | `<numeroPiece>-AAAAMMJJHHMMSSmmm-UUID` — préfixé par le numéro de pièce (demandé explicitement le 2026-12-11) ; un `$batch` complet, donc une session, par pièce (plus un seul lot partagé, §6.2.1 point 3). |
+| `CompteEquilibre` | ~~Omis par défaut~~ **Champ supprimé entièrement le 2026-12-11** (demande explicite), avec `sage_compte_equilibre` : confirmé non structurellement obligatoire par test en direct (§9.2), jamais envoyé désormais. |
 
 ### 6.3.2 Ligne d'écriture (`cptimport/timportecritures`), une par `account.move.line` au solde non nul
 
@@ -398,26 +453,60 @@ Sur `unlink()`, **avant** d'appeler `super().unlink()` :
 |---|---|
 | `SessionImport` | `{"$uuid": "<uuid de la session dans ce $batch>"}` |
 | `codeJournal` | `move.journal_id.sage_journal_code` |
-| `numeroPiece` | `move.name` |
-| `datePiece` | `move.date`, converti en datetime ISO-8601 complet (`"<date>T00:00:00.000Z"`, cf. exemple §6.3.4) — format confirmé empiriquement le 2026-11-08, une simple date (`"AAAA-MM-JJ"`) n'étant pas le format montré par l'exemple officiel fonctionnel. |
-| `dateEcheance` | `move.invoice_date_due` (ou `datePiece` si absent), même conversion ISO-8601. |
+| `numeroPiece` | **Changé le 2026-12-11** : `str(move.id)` (identifiant technique Odoo, stable et jamais réutilisé) — plutôt que `move.name` (une séquence, susceptible en théorie d'être réinitialisée), vu l'exigence d'unicité dans la base Sage (§9.1). `move.name` reste porté par `LibellePiece`/`sInvoiceNumber` (ci-dessous). |
+| `datePiece` | `move.date`, converti en datetime ISO-8601 complet. **Format changé le 2026-12-11** : minuit heure de Paris avec décalage explicite (`"<date>T00:00:00+01:00"` ou `+02:00` l'été, `zoneinfo.ZoneInfo('Europe/Paris')`) — plutôt que le suffixe `Z` UTC utilisé jusque-là, demandé explicitement et cohérent avec l'exemple fourni par l'utilisateur (`MC2I_INVOIC_...json`). Un format datetime complet reste nécessaire (confirmé empiriquement le 2026-11-08, une simple date `"AAAA-MM-JJ"` n'étant pas acceptée). |
+| `dateEcheance` | `move.invoice_date_due` (ou `datePiece` si absent), même conversion. |
+| `LibellePiece` | **Ajouté le 2026-12-11** : `move.name`, identique sur toutes les lignes de la pièce (cf. exemple `MC2I_INVOIC_...json`, où ce champ porte la même valeur que `numeroPiece`/`sInvoiceNumber` sur toutes les lignes — ici `move.name` puisque `numeroPiece` porte désormais l'identifiant technique). |
+| `sInvoiceNumber` | **Ajouté le 2026-12-11** : `move.name`, identique sur toutes les lignes. |
+| `referenceExterne` | **Ajouté le 2026-12-11** : `str(line.id)` (identifiant Odoo de l'`account.move.line`), propre à chaque ligne. |
 | `compteGeneral` | `line.account_id.code` *(TODO (§0.2) : vérifier la correspondance avec le plan comptable Sage — réaligner les plans comptables Odoo/Sage si besoin, et paramétrer côté Sage quels comptes sont "auxiliarisables" (acceptent un `compteAuxiliaire`), cf. §4)* |
 | `compteAuxiliaire` | selon `move.move_type` : `line.partner_id.sage_client_code` (client) ou `line.partner_id.sage_vendor_code` (fournisseur), **uniquement sur la ligne dont le compte est "collectif"** (`account_type` égal à `asset_receivable`/`liability_payable`) — **pas** simplement "porte un `partner_id`" : Odoo propage `partner_id` sur toutes les lignes d'une facture (y compris produit/TVA), pas seulement la ligne tiers ; envoyer `compteAuxiliaire` sur une ligne non collective fait échouer l'import côté Sage ("Le type de collectif Non du compte ... ne permet pas d'identifier le type du tiers", confirmé en bac à sable le 2026-11-08) |
+| `modePaiement` | **Ajouté le 2026-12-11.** `move.preferred_payment_method_line_id.sage_mode_paiement`, **sur la ligne collectif uniquement** (même périmètre que `compteAuxiliaire`). `preferred_payment_method_line_id` (champ standard Odoo, `account_move.py`) lit déjà le bon sens : `partner.property_inbound_payment_method_line_id` pour une facture client, `property_outbound_payment_method_line_id` pour une facture fournisseur — un seul code suffit pour les deux sens. `sage_mode_paiement` est un **nouveau champ** sur `account.payment.method.line` (valeur Sage, ex. `"VIR"`, `"LCR"`, `"CHQ"`, `"PREL"` — vocabulaire différent du `code` interne Odoo type `"manual"`/`"sdd"`, pas de correspondance automatique). **Optionnel** : omis si la méthode de paiement n'a pas de correspondance configurée — pas de caractère obligatoire confirmé côté Sage (contrairement à l'axe/section analytique), donc pas bloquant si absent. Fonction exacte côté Sage (modules Banque/Paiement, Trésorerie) : catégorise l'échéance pour les bordereaux de règlement groupé et l'échéancier prévisionnel — non confirmé par une doc technique Sage FRP 1000 formelle, déduit de documentation produit et de retours terrain concordants (cf. discussion avec l'utilisateur, 2026-12-11). |
 | `typeCompte` | `"X"` si la ligne est sur un compte collectif (`account_type` ∈ `asset_receivable`/`liability_payable`), `"G"` sinon — toujours renseigné, quel que soit le compte |
 | `sens` | `"D"` si `line.balance > 0`, `"C"` sinon |
 | `montant` | `abs(line.balance)` |
 | `montantEnDevise` | *(TODO (§0.2) multi-devise : distinct de `montant` si devise pièce ≠ devise société)* |
 | `deviseEcriture` | `move.currency_id.name` |
 | `deviseTenueCompte` | `move.company_id.currency_id.name` |
-| `etablissement` | `move.company_id.sage_etablissement_code` (cf. §5.2) |
+| `etablissement` | `move.company_id.sage_etablissement_code` (cf. §5.2 — sert aussi de segment d'URL depuis le 2026-12-11, `sage_contract_code` supprimé) |
 | `typeEcriture` | `"Brouillard"` (fixe, confirmé) |
 | `typePiece` | **Client (`out_invoice`/`out_refund`)** : `"FC"` (facture client) — sauf si le tiers facturé est lui-même une société du groupe (`res.company.partner_id`), auquel cas `"FCI"` (facture client intragroupe) ; `"VA"` (avoir client) reste une hypothèse non confirmée, pas d'équivalent FCI confirmé pour un avoir intragroupe *(TODO)*. **Fournisseur (`in_invoice`/`in_refund`)** : voir liste complète et point ouvert ci-dessous. **Écriture diverse (`entry`)** : `"OD"` — ajouté le 2026-11-08 (audit) ; la portée (§6.2.1 point 0) couvrait déjà ce type de pièce mais ce mapping ne l'avait pas, ce qui envoyait un `typePiece: null` à Sage pour toute écriture diverse sur un journal activé. |
 | `libelleEcriture` | `line.name` ou `move.ref` ou `move.name`, **tronqué à 128 caractères** (limite confirmée empiriquement sur le bac à sable par bissection le 2026-11-08 : au-delà, l'EXEC échoue avec un message générique "(TranBatch) Erreur de transaction :1" sans rapport avec le vrai contenu, aucune limite documentée officiellement — ni les retours à la ligne ni les caractères spéciaux ne sont en cause, uniquement la longueur) |
 | `urlScanPiece` | URL de la fiche Odoo de la facture — cf. détail ci-dessous |
 
-**TODO (§0.1)** : vérifier s'il faut ajouter un champ sur la ligne d'écriture portant la TVA (`line.tax_ids`)
-pour lui donner un code de TVA côté Sage (type `codeTVA`/`compteTVA`, non identifié pour l'instant) —
-actuellement aucun champ de ce type n'est envoyé dans le mapping ci-dessus.
+**Ligne(s) d'analytique — implémenté le 2026-12-11.** Constaté le 2026-12-10/11 sur un test en
+direct réussi : pour une ligne sur un compte de classe 6/7 (`line.account_id.code[:1]` ∈
+`SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES`, extensible à `'2'` pour les immobilisations), une
+**seconde** ligne `cptimport/timportecritures` est envoyée juste après, même `montant`/`sens`,
+mais `typeCompte: "A"` (au lieu de `"G"`/`"X"`) et portant `axeAnalytique`/`sectionAnalytique`.
+**Clarifié explicitement par l'utilisateur : aucun rapport avec l'analytique Odoo** — c'est une
+valeur technique par défaut exigée par Sage, pas une ventilation comptable réelle ; la source est
+donc deux nouveaux champs fixes sur le journal (`journal_id.sage_axe_analytique`/
+`sage_section_analytique`, §5.1), pas `line.analytic_distribution`. Si l'un des deux champs
+manque sur le journal concerné alors qu'une ligne classe 6/7 se présente : la construction de la
+pièce échoue (`UserError`, cohérent avec le choix fait sur `CompteEquilibre`) plutôt que d'envoyer
+une ligne analytique incomplète que Sage rejetterait.
+
+~~**TODO (§0.1)** : vérifier s'il faut ajouter un champ sur la ligne d'écriture portant la TVA
+(`line.tax_ids`) pour lui donner un code de TVA côté Sage (type `codeTVA`/`compteTVA`, non
+identifié pour l'instant)~~ **Implémenté le 2026-12-11 : `profilTVA`.** Piste trouvée via un
+échange officiel Sage sur le forum Community Hub FRP 1000 V9 (*"Code TVA lié à un profil TVA ?"*) :
+le profil de TVA est rattaché au compte HT, et détermine le compte de TVA (classe 4) associé côté
+Sage. Deux nouveaux champs :
+- `account.tax.sage_profil_tva_ht` — profil envoyé sur la ligne **HT** (classe 6/7) portant cette
+  taxe. N'est envoyé que si **une seule** taxe s'applique à la ligne (`len(line.tax_ids) == 1`) —
+  ambigu sinon, **omis et loggué explicitement** (`_logger.warning`, demandé explicitement) plutôt
+  que de deviner.
+- `account.tax.repartition.line.sage_profil_tva` — profil envoyé sur la ligne de **TVA elle-même**
+  (`line.tax_repartition_line_id`), au niveau de la répartition précise plutôt que de la taxe
+  entière : une même taxe peut avoir besoin de deux profils différents pour sa part déductible et
+  sa part collectée (cas d'une TVA intracommunautaire autoliquidée, cf. exemple
+  `MC2I_INVOIC_...json` : `"TDITN"` sur la ligne HT 628108, `"TCITN2"` sur une des deux lignes de
+  TVA 445613/445714).
+
+Les deux champs sont **optionnels** : `profilTVA` n'est structurellement pas confirmé obligatoire
+côté Sage (contrairement à l'axe/section analytique) — omis silencieusement (sauf cas ambigu
+ci-dessus, qui lui est loggué) si rien n'est configuré, pas de construction en échec.
 
 **Types de pièce côté fournisseur, liste complète relevée sur l'IHM Sage (2026-11-08)** :
 
@@ -477,10 +566,14 @@ l'instant** :
 
 ### 6.3.4 Exemple complet
 
-Facture `INV/2027/0001`, journal `VT` (Sage `sage_journal_code = "VTE"`), client `TOTAL` dont
-`sage_client_code = "411TOTAL"`, 2 lignes : 100,00 € HT compte 706000, 100,00 € compte 411000
-(TVA ignorée pour simplifier l'exemple). `Caption` de session = horodatage + `uuid4().hex` complet
-(32 caractères), tel que généré par le code :
+Facture `INV/2027/0001` (`move.id = 25816`), journal `VT` (Sage `sage_journal_code = "VTE"`),
+client `TOTAL` dont `sage_client_code = "411TOTAL"`, 2 lignes : 100,00 € compte 706000 (`line.id =
+83001`), 100,00 € compte 411000 (`line.id = 83002`) (TVA ignorée pour simplifier l'exemple).
+Journal configuré avec `sage_axe_analytique = "AXE"` / `sage_section_analytique = "SEC-TEST"` →
+le compte 706000 (classe 7) génère une ligne `A` en plus de sa ligne `G` (§6.3.2). **Mis à jour le
+2026-12-11** : un `$batch` par pièce (§6.2.1 point 3), `Caption` préfixé par `move.name`,
+`numeroPiece` = identifiant Odoo (pas `move.name`), `datePiece`/`dateEcheance` avec décalage
+horaire Paris, `LibellePiece`/`sInvoiceNumber`/`referenceExterne` ajoutés.
 
 ```json
 POST {endpoint}/compta/server/sdata/MC2I/$batch
@@ -491,16 +584,19 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "$httpMethod": "POST",
       "$url": "cptimport/tsessionimport",
       "$uuid": "session",
-      "Caption": "20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c"
+      "Caption": "INV/2027/0001-20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c"
     },
     {
       "$httpMethod": "POST",
       "$url": "cptimport/timportecritures",
       "SessionImport": {"$uuid": "session"},
       "codeJournal": "VTE",
-      "numeroPiece": "INV/2027/0001",
-      "datePiece": "2027-01-15T00:00:00.000Z",
-      "dateEcheance": "2027-02-14T00:00:00.000Z",
+      "numeroPiece": "25816",
+      "LibellePiece": "INV/2027/0001",
+      "sInvoiceNumber": "INV/2027/0001",
+      "referenceExterne": "83002",
+      "datePiece": "2027-01-15T00:00:00+01:00",
+      "dateEcheance": "2027-02-14T00:00:00+01:00",
       "compteGeneral": "411000",
       "compteAuxiliaire": "411TOTAL",
       "typeCompte": "X",
@@ -520,10 +616,40 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "$url": "cptimport/timportecritures",
       "SessionImport": {"$uuid": "session"},
       "codeJournal": "VTE",
-      "numeroPiece": "INV/2027/0001",
-      "datePiece": "2027-01-15T00:00:00.000Z",
-      "dateEcheance": "2027-02-14T00:00:00.000Z",
+      "numeroPiece": "25816",
+      "LibellePiece": "INV/2027/0001",
+      "sInvoiceNumber": "INV/2027/0001",
+      "referenceExterne": "83001",
+      "datePiece": "2027-01-15T00:00:00+01:00",
+      "dateEcheance": "2027-02-14T00:00:00+01:00",
       "compteGeneral": "706000",
+      "typeCompte": "G",
+      "sens": "C",
+      "montant": 100.0,
+      "montantEnDevise": 100.0,
+      "deviseEcriture": "EUR",
+      "deviseTenueCompte": "EUR",
+      "etablissement": "ETS1-S01",
+      "typeEcriture": "Brouillard",
+      "typePiece": "FC",
+      "libelleEcriture": "INV/2027/0001",
+      "urlScanPiece": "https://tfp.tasmane.com/mail/view?model=account.move&res_id=25816"
+    },
+    {
+      "$httpMethod": "POST",
+      "$url": "cptimport/timportecritures",
+      "SessionImport": {"$uuid": "session"},
+      "codeJournal": "VTE",
+      "numeroPiece": "25816",
+      "LibellePiece": "INV/2027/0001",
+      "sInvoiceNumber": "INV/2027/0001",
+      "referenceExterne": "83001",
+      "datePiece": "2027-01-15T00:00:00+01:00",
+      "dateEcheance": "2027-02-14T00:00:00+01:00",
+      "compteGeneral": "706000",
+      "typeCompte": "A",
+      "axeAnalytique": "AXE",
+      "sectionAnalytique": "SEC-TEST",
       "sens": "C",
       "montant": 100.0,
       "montantEnDevise": 100.0,
@@ -541,8 +667,8 @@ POST {endpoint}/compta/server/sdata/MC2I/$batch
       "$url": "cptimportmouvement/TProcessusPlanifImport/Executer",
       "$uuid": "processus",
       "$resource": {
-        "codeSessionInf": "20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c",
-        "codeSessionSup": "20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c",
+        "codeSessionInf": "INV/2027/0001-20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c",
+        "codeSessionSup": "INV/2027/0001-20270115143022017-8f3b2c1a9d4e4f6ab2c1e9d4e4f6ab2c",
         "importerExterne": true
       }
     }
@@ -616,9 +742,11 @@ accepte/rejette **chaque pièce indépendamment** — cohérent avec le fait que
 justement après avoir *commit* la transaction (`"$": {"$transaction": ["commit"]}` sur l'opération
 `EXEC`, cf. §3), précisément parce qu'elle ne peut pas tourner sous une transaction encore ouverte.
 
-**Conséquence sur §6.2.1, point 3** : on ne peut pas se contenter de regarder `$batch.$httpStatus`
-(toujours 200 tant que la requête HTTP aboutit) ni traiter le lot comme tout-ou-rien. Il faut
-**parser `$messages`** de la ressource `EXEC` et faire correspondre chaque pièce individuellement :
+**Conséquence sur §6.2.1, point 3 — description historique, depuis supersedée le 2026-12-11 (cf.
+plus bas) : raisonnement conservé car il explique toujours pourquoi `$batch.$httpStatus` seul ne
+suffit pas.** Tant que plusieurs pièces partageaient une session/un `$batch` (design abandonné), il
+fallait **parser `$messages`** de la ressource `EXEC` et faire correspondre chaque pièce
+individuellement :
 - une ligne `"Enregistrement pièce n° <numeroPiece>"` → la pièce correspondante (celle dont
   `move.name == <numeroPiece>`) passe à `sent` ;
 - une pièce mentionnée dans un message d'erreur (`"Erreur d'importation : ... pièce <numeroPiece>
@@ -626,10 +754,34 @@ justement après avoir *commit* la transaction (`"$": {"$transaction": ["commit"
 - une pièce du lot qui n'apparaît dans **aucun** message (ni succès ni erreur) : cas à ne pas
   ignorer silencieusement — logguer un avertissement explicite ("pièce envoyée mais absente de la
   réponse, statut indéterminé"), la laisser `to_send` par prudence plutôt que de supposer un succès.
+Depuis le passage à un `$batch` par pièce (§6.2.1 point 3), il n'y a plus qu'une seule pièce par
+réponse : plus besoin de corréler nommément (cf. plus bas).
 
 Le format exact de ces messages ("Enregistrement pièce n° X", "Erreur d'importation : ... pièce Y
 ...") est celui observé dans l'exemple officiel — à reconfirmer sur ce dossier MC2I avant de figer
 le parsing (regex), la formulation pouvant varier selon la version/langue de l'installation.
+
+**🟢 Divergence critique confirmée sur ce dossier (test en direct, 2026-12-10/11, cf. `test6.py`,
+réponse HTTP 201) — corrigée le 2026-12-11.** `numeroPiece` envoyé : `"26/11/FAC0001"`. Message de
+succès reçu : `"Enregistrement pièce n° TSM-2026-11-VT-00005"` — **pas** le `numeroPiece` envoyé,
+mais un numéro **généré par Sage** (établissement + période + code journal + séquence). Dans
+l'exemple officiel du PDF ci-dessus, le message de succès répète le `numeroPiece` envoyé tel quel
+(`AC2019/01-000187`, cohérent avec l'erreur qui cite `AC2019/01-000186`) — mais ce n'est
+manifestement **pas le comportement de ce dossier MC2I/TSMN** : on ne peut donc pas corréler un
+succès nommément à une pièce sur ce dossier.
+
+**Fix retenu, en deux temps.** Un premier correctif (même jour) avait gardé le lot partagé et
+corrélé les pièces par comptage (messages d'erreur citant nommément le `numeroPiece`, messages de
+succès comptés globalement) — fonctionnel mais jugé "hyper compliqué pour rien" à la relecture, et
+pour cause : toute la complexité venait de devoir corréler plusieurs pièces dans une seule réponse.
+**Fix final (demande explicite, 2026-12-11) : un `$batch` distinct par pièce** (`_sage_send_one`,
+`account_move.py`, §6.2.1 point 3) — supprime le besoin même de corréler : une réponse ne concerne
+jamais qu'une seule pièce, donc la seule présence d'un message "Enregistrement pièce n° ..."
+suffit à conclure au succès de *cette* pièce, peu importe le numéro qu'il cite. Coût accepté : un
+appel HTTP par pièce au lieu d'un seul pour tout le lot. Tests :
+`test_process_pending_batch_marks_sent_despite_sage_own_piece_number`,
+`test_process_pending_batch_one_rejected_piece_does_not_block_the_other`,
+`test_process_pending_batch_sends_one_batch_per_piece`.
 
 ---
 
@@ -1184,6 +1336,25 @@ parsing) : le design du §6.2.1 doit être revu avant la mise en prod — soit e
 succès/échec, soit en ajoutant un garde-fou côté Odoo (ex: vérifier qu'on n'a jamais déjà envoyé ce
 `numeroPiece` avant de retenter, indépendamment du statut `sage_sync_status`).
 
+**✅ Vérifié par test en direct le 2026-12-11 (`test6.py`, même `numeroPiece` envoyé deux fois)** :
+Sage **rejette proprement** le doublon — pas de doublon silencieux côté comptabilité. Réponse
+(2ᵉ envoi) : `"$httpStatus": 200` au niveau `$batch`, mais `"result": 1` sur l'`EXEC` (contre `0`
+la première fois) et `$messages` contient `"Erreur d'importation : lignes 1-:4"` puis `"La
+référence pièce de la pièce TSM-2026-11-VT-00006 <libellé> existe déjà."` — le risque de doublon
+comptable réel est donc écarté.
+
+**⚠️ Mais cette erreur n'est pas détectable par le parsing actuel** (`_sage_apply_batch_result`,
+corrigé le 2026-12-11) : le message de rejet cite le numéro **généré par Sage**
+(`TSM-2026-11-VT-00006`), pas le `numeroPiece` qu'on a envoyé (`26/11/FAC0001`) — notre recherche
+d'erreur par `move.name` (seul moyen fiable de corrélation nommée, cf. §6.3.4) ne matchera donc
+**pas** cette pièce. Conséquence avec la logique actuelle : la pièce tombe dans le cas "décompte
+ambigu" (aucun message de succès, 1 pièce restante non rejetée par nom → `0 != 1`) → reste
+`to_send` → **retentée indéfiniment à chaque cycle, rejetée à chaque fois par Sage de la même
+façon, sans jamais remonter à un humain**. Pas de risque comptable (Sage protège), mais du bruit
+inutile et un blocage invisible qu'il faudrait détecter autrement (ex. reconnaître ce message
+d'erreur spécifique même sans corrélation par nom, ou — cf. TODO §0.2 point 5 — un état `error`
+visible après N échecs consécutifs plutôt qu'un retry silencieux indéfini).
+
 ### 9.2 Rejet d'une écriture déséquilibrée sans `CompteEquilibre`
 
 **Vérifie la décision du §5.2/§6.3.1** (ne pas renseigner `CompteEquilibre`, pour que Sage rejette
@@ -1193,9 +1364,10 @@ toute écriture mal équilibrée plutôt que d'absorber l'écart en silence) :
   déséquilibrées** (débit ≠ crédit de quelques centimes) — vérifier que l'exécution rejette
   bien la pièce (message d'erreur type "solde non nul", comme dans l'exemple officiel du §6.3.4),
   et confirmer qu'aucune écriture n'est créée côté Sage malgré l'absence de compte d'équilibre.
-- Envoyer une session **normale, équilibrée, toujours sans `CompteEquilibre`** — confirmer que
-  l'absence du champ n'empêche pas l'import d'une pièce correcte (sinon le champ serait
-  structurellement obligatoire, cf. point ouvert en §5.2, et il faudrait revoir la décision).
+- ✅ **Vérifié le 2026-12-10/11** — Envoyer une session **normale, équilibrée, toujours sans
+  `CompteEquilibre`** — confirmer que l'absence du champ n'empêche pas l'import d'une pièce
+  correcte : accepté (HTTP 201, pièce enregistrée), le champ n'est pas structurellement
+  obligatoire. Reste à faire : le cas déséquilibré ci-dessus (rejet attendu, pas encore testé).
 
 ### 9.3 PUT/DELETE sur une écriture déjà posted
 
@@ -1246,9 +1418,7 @@ directement sur la fiche société, cf. §5.2) :
 |---|---|
 | `sage_api_endpoint` | URL de base de l'API Sage (ex. `https://mc2i-compta-prd.em.cloud-by-sage.fr`). |
 | `sage_api_token` | Le token Bearer. |
-| `sage_contract_code` | Le contrat SData dans l'URL (ex. `MC2I`). |
-| `sage_etablissement_code` | L'identifiant comptable Sage (ex. `"ETS1-S01"`) — à ne pas confondre avec le contrat ci-dessus. |
-| `sage_compte_equilibre` | **À laisser vide** sauf si Mercuria confirme qu'il est obligatoire côté Sage (cf. décision §5.2). |
+| `sage_etablissement_code` | L'identifiant comptable Sage (ex. `"ETS1-S01"`) — sert aussi de segment d'URL SData (`sage_contract_code` a été supprimé le 2026-12-11, redondant). |
 
 ### 10.2 Journaux (`account.journal`, un par journal à activer)
 
@@ -1257,6 +1427,7 @@ directement sur la fiche société, cf. §5.2) :
 | `sage_sync_date_start` | **C'est ce champ qui active réellement l'export** pour ce journal (vide = journal ignoré) ; seules les pièces dont `move.date` est strictement postérieure à cette date seront envoyées. Choisir une date de bascule (ex. la veille du premier jour où on veut commencer à envoyer). |
 | `sage_journal_code` | Le code journal côté Sage (`codeJournal`) — ne pas supposer qu'il est identique au code journal Odoo. |
 | `sage_sync_date_end` | Optionnel, seulement si on veut fermer la fenêtre d'envoi plus tard. |
+| `sage_axe_analytique` / `sage_section_analytique` | **Obligatoires si ce journal peut porter des lignes sur un compte de classe 6/7** (sinon la construction de la pièce échoue dès la première ligne concernée, §6.3.2) — valeur technique Sage par défaut, sans rapport avec l'analytique Odoo. |
 
 Au départ, ne configurer que les journaux **ventes** (`out_invoice`/`out_refund`) — les journaux
 achats sont structurellement supportés mais le besoin initial reste focalisé clients (cf. §8).

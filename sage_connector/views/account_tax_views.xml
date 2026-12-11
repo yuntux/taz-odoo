@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+
+    <record id="view_tax_form_sage_connector" model="ir.ui.view">
+        <field name="name">account.tax.form.sage.connector</field>
+        <field name="model">account.tax</field>
+        <field name="inherit_id" ref="account.view_tax_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='advanced_options']//group[@name='advanced_booleans']"
+                   position="after">
+                <group name="sage_connector" string="Sage FRP 1000">
+                    <field name="sage_profil_tva_ht"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="tax_repartition_line_tree_sage_connector" model="ir.ui.view">
+        <field name="name">account.tax.repartition.line.list.sage.connector</field>
+        <field name="model">account.tax.repartition.line</field>
+        <field name="inherit_id" ref="account.tax_repartition_line_tree"/>
+        <field name="arch" type="xml">
+            <field name="account_id" position="after">
+                <field name="sage_profil_tva" invisible="repartition_type == 'base'"/>
+            </field>
+        </field>
+    </record>
+
+</odoo>
