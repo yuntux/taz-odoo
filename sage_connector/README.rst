@@ -35,10 +35,6 @@ SData/``$batch`` API) and resolves or creates the matching third parties
   Odoo chart of accounts is expected to already use the same account codes
   Sage expects (``compteGeneral``).
 
-See ``SPEC.md`` at the root of this module for the full functional
-specification, the reasoning behind every design decision, and the open
-questions still being tracked.
-
 Configuration
 =============
 
@@ -52,7 +48,7 @@ Go to **Accounting → Configuration → Settings**, section "Sage FRP 1000"
 
 Sage API base URL
     Base URL of the Sage API, e.g.
-    ``https://mc2i-compta-prd.em.cloud-by-sage.fr``.
+    ``https://my-company.em.cloud-by-sage.fr``.
 Sage API token
     The Bearer token used to authenticate.
 Sage establishment code
@@ -127,8 +123,6 @@ Known limitations
   reversal entry instead.
 - No automatic reconciliation between Odoo's own analytic accounting and
   Sage's analytic axis/section.
-- See ``SPEC.md`` §0 ("Suivi") for the complete, up-to-date list of open
-  questions and technical TODOs.
 
 Credits
 =======

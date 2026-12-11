@@ -5,8 +5,8 @@ class AccountPaymentMethodLine(models.Model):
     _inherit = 'account.payment.method.line'
 
     sage_mode_paiement = fields.Char(
-        string="Sage - Mode de règlement",
-        help="Valeur du champ Sage 'modePaiement' (ex: 'VIR', 'LCR', 'CHQ', 'PREL') à envoyer sur "
-             "la ligne collectif d'une pièce utilisant cette méthode de paiement. Optionnel -- "
-             "si vide, 'modePaiement' n'est simplement pas envoyé (cf. SPEC.md §6.3.2).",
+        string="Sage - Settlement mode",
+        help="Value of the Sage field 'modePaiement' (e.g. 'VIR', 'LCR', 'CHQ', 'PREL') sent on "
+             "the collective line of a piece using this payment method. Optional -- if empty, "
+             "'modePaiement' is simply not sent.",
     )

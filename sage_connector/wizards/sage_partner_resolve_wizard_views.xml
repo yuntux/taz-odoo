@@ -12,7 +12,7 @@
                         <field name="role" readonly="1"/>
                     </group>
                     <group invisible="mode != 'choose'">
-                        <p>L'API Sage a renvoyé plusieurs tiers possibles -- choisissez-en un.</p>
+                        <p>The Sage API returned several possible third parties -- pick one.</p>
                         <field name="candidate_ids" readonly="1" nolabel="1">
                             <list>
                                 <field name="code"/>
@@ -22,20 +22,20 @@
                         <field name="selected_candidate_id"/>
                     </group>
                     <group invisible="mode != 'create'">
-                        <p>L'API Sage n'a rien renvoyé pour ce tiers -- créer un nouveau tiers avec ce code ?</p>
+                        <p>The Sage API returned nothing for this third party -- create a new third party with this code?</p>
                         <field name="new_code"/>
                         <field name="missing_required_label" invisible="1"/>
                         <div class="alert alert-warning" role="alert" invisible="not missing_required_label">
-                            Champ(s) manquant(s) sur la fiche du tiers avant de pouvoir le créer sur Sage :
+                            Missing field(s) on the third party's record before it can be created on Sage:
                             <field name="missing_required_label" readonly="1" nolabel="1"/>.
-                            Complétez sa fiche avant de valider.
+                            Complete its record before validating.
                         </div>
                     </group>
                 </sheet>
                 <footer>
-                    <button name="action_validate" type="object" string="Valider" class="btn-primary"
+                    <button name="action_validate" type="object" string="Validate" class="btn-primary"
                             invisible="mode == 'create' and missing_required_label"/>
-                    <button string="Annuler" special="cancel" class="btn-secondary"/>
+                    <button string="Cancel" special="cancel" class="btn-secondary"/>
                 </footer>
             </form>
         </field>

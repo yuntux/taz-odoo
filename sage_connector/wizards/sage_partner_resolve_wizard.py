@@ -1,9 +1,9 @@
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
-# Champs Odoo requis avant de pouvoir créer un tiers sur Sage (§7.4.4) -- en plus d'y aider la
-# cascade de recherche future (§7.4.2), les envoyer vide créerait une fiche Sage incomplète.
-# `vat` n'en fait pas partie : certaines entreprises n'ont pas de numéro de TVA intracommunautaire.
+# Odoo fields required before a third party can be created on Sage -- besides helping the future
+# search cascade too, sending them empty would create an incomplete Sage record. `vat` is not
+# part of it: some companies legitimately have no EU VAT number.
 _SAGE_CREATE_REQUIRED_FIELDS = [
     ('siret', "SIRET"),
     ('siren', "SIREN"),
@@ -11,34 +11,34 @@ _SAGE_CREATE_REQUIRED_FIELDS = [
 
 
 class SagePartnerResolveWizard(models.TransientModel):
-    """Un seul rôle (client ou fournisseur) d'un seul tiers (§7.4.1 point 2), déclenché quand la
-    cascade de recherche (`res.partner._sage_resolve_role`) ne peut pas conclure toute seule :
-    soit plusieurs candidats trouvés (`mode='choose'`), soit aucun (`mode='create'`).
+    """A single role (client or vendor) of a single third party, triggered when the search
+    cascade (`res.partner._sage_resolve_role`) can't conclude on its own: either several
+    candidates were found (`mode='choose'`), or none (`mode='create'`).
     """
     _name = 'sage.partner.resolve.wizard'
-    _description = "Résolution d'un tiers sur Sage"
+    _description = "Resolving a third party on Sage"
 
     partner_id = fields.Many2one('res.partner', required=True, readonly=True)
     role = fields.Selection([
         ('client', 'Client'),
-        ('vendor', 'Fournisseur'),
+        ('vendor', 'Vendor'),
     ], required=True, readonly=True)
     mode = fields.Selection([
-        ('choose', 'Choisir un candidat'),
-        ('create', 'Créer un nouveau tiers'),
+        ('choose', 'Choose a candidate'),
+        ('create', 'Create a new third party'),
     ], required=True, readonly=True)
     candidate_ids = fields.One2many(
         'sage.partner.resolve.wizard.candidate', 'wizard_id', readonly=True,
-        string="Tiers trouvés sur Sage",
+        string="Third parties found on Sage",
     )
     selected_candidate_id = fields.Many2one(
-        'sage.partner.resolve.wizard.candidate', string="Rattacher ce tiers existant",
+        'sage.partner.resolve.wizard.candidate', string="Link this existing third party",
         domain="[('wizard_id', '=', id)]",
     )
-    new_code = fields.Char(string="Code du nouveau tiers")
-    # Vide = rien ne manque = on peut valider -- un booléen séparé serait entièrement dérivable de
-    # ce champ (`not missing_required_label`), la vue s'y réfère directement plutôt que de
-    # maintenir les deux en parallèle.
+    new_code = fields.Char(string="New third party code")
+    # Empty = nothing missing = can validate -- a separate boolean would be entirely derivable
+    # from this field (`not missing_required_label`), the view refers to it directly instead of
+    # keeping the two in sync.
     missing_required_label = fields.Char(compute='_compute_missing_required_label')
 
     @api.depends('mode', 'partner_id.siret', 'partner_id.siren')
@@ -58,25 +58,25 @@ class SagePartnerResolveWizard(models.TransientModel):
         field_name = 'sage_client_code' if self.role == 'client' else 'sage_vendor_code'
         if self.partner_id[field_name]:
             raise UserError(_(
-                "%(partner)s a déjà un code sur Sage pour ce rôle -- probablement résolu "
-                "entre-temps. Fermez ce wizard sans le valider.",
+                "%(partner)s already has a Sage code for this role -- probably resolved in the "
+                "meantime. Close this wizard without validating it.",
                 partner=self.partner_id.display_name,
             ))
 
         if self.mode == 'choose':
             if not self.selected_candidate_id:
-                raise UserError(_("Sélectionnez un tiers dans la liste."))
+                raise UserError(_("Select a third party from the list."))
             self.partner_id.write({field_name: self.selected_candidate_id.code})
         else:
             missing = self._sage_missing_required_fields()
             if missing:
                 raise UserError(_(
-                    "Impossible de créer ce tiers sur Sage : %(missing)s manquant(s) sur sa fiche "
-                    "Odoo. Complétez la fiche avant de réessayer.",
+                    "Cannot create this third party on Sage: %(missing)s missing on its Odoo "
+                    "record. Complete the record before trying again.",
                     missing=", ".join(missing),
                 ))
             if not self.new_code:
-                raise UserError(_("Saisissez un code pour créer le tiers."))
+                raise UserError(_("Enter a code to create the third party."))
             self.partner_id._sage_create_role(self.role, code=self.new_code)
 
         return {'type': 'ir.actions.act_window_close'}
@@ -84,7 +84,7 @@ class SagePartnerResolveWizard(models.TransientModel):
 
 class SagePartnerResolveWizardCandidate(models.TransientModel):
     _name = 'sage.partner.resolve.wizard.candidate'
-    _description = "Candidat tiers Sage trouvé par la cascade de recherche"
+    _description = "Sage third-party candidate found by the search cascade"
 
     wizard_id = fields.Many2one('sage.partner.resolve.wizard', required=True, ondelete='cascade')
     code = fields.Char(readonly=True)

@@ -9,11 +9,11 @@
             <field name="vat" position="after">
                 <field name="sage_client_code"/>
                 <button name="action_sage_resolve_client" type="object"
-                        string="Rechercher / créer le code client" class="btn-link"
+                        string="Search / create the client code" class="btn-link"
                         groups="account.group_account_user"/>
                 <field name="sage_vendor_code"/>
                 <button name="action_sage_resolve_vendor" type="object"
-                        string="Rechercher / créer le code fournisseur" class="btn-link"
+                        string="Search / create the vendor code" class="btn-link"
                         groups="account.group_account_user"/>
             </field>
         </field>
@@ -27,11 +27,11 @@
             <field name="external_auxiliary_code" position="after">
                 <field name="sage_client_code"/>
                 <button name="action_sage_resolve_client" type="object"
-                        string="Rechercher / créer le code client" class="btn-link"
+                        string="Search / create the client code" class="btn-link"
                         groups="account.group_account_user"/>
                 <field name="sage_vendor_code"/>
                 <button name="action_sage_resolve_vendor" type="object"
-                        string="Rechercher / créer le code fournisseur" class="btn-link"
+                        string="Search / create the vendor code" class="btn-link"
                         groups="account.group_account_user"/>
             </field>
         </field>
@@ -42,19 +42,19 @@
         <field name="model">res.partner</field>
         <field name="inherit_id" ref="taz-common.contact_form"/>
         <field name="arch" type="xml">
-            <!-- Pas de section comptable existante sur ce formulaire (pas de code auxiliaire, pas
-                 de TVA/SIRET) : on ajoute un groupe dédié juste avant le notebook, en miroir du
-                 groupe "Identifiants" de taz-common.company_form. -->
+            <!-- No existing accounting section on this form (no auxiliary code, no VAT/SIRET):
+                 a dedicated group is added right before the notebook, mirroring the "IDs" group
+                 of taz-common.company_form. -->
             <xpath expr="//notebook" position="before">
                 <group>
-                    <group string="Identifiants">
+                    <group string="IDs">
                         <field name="sage_client_code"/>
                         <button name="action_sage_resolve_client" type="object"
-                                string="Rechercher / créer le code client" class="btn-link"
+                                string="Search / create the client code" class="btn-link"
                                 groups="account.group_account_user"/>
                         <field name="sage_vendor_code"/>
                         <button name="action_sage_resolve_vendor" type="object"
-                                string="Rechercher / créer le code fournisseur" class="btn-link"
+                                string="Search / create the vendor code" class="btn-link"
                                 groups="account.group_account_user"/>
                     </group>
                 </group>

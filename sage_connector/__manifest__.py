@@ -1,14 +1,12 @@
 {
     'name': "sage_connector",
 
-    'summary': """Export des écritures comptables et synchronisation des tiers vers Sage FRP 1000""",
+    'summary': """Export journal entries and sync third parties to Sage FRP 1000""",
 
     'description': """
-Export vers Sage FRP 1000 (API SData) des écritures comptables des journaux activés, à la
-validation des factures/avoirs. Recherche et création des tiers comptables correspondants
-(SIRET, TVA intracommunautaire, raison sociale / nom+prénom).
-
-Voir SPEC.md à la racine du module pour le détail fonctionnel et les points encore ouverts.
+Exports journal entries from activated journals to Sage FRP 1000 (SData API) when invoices/
+credit notes are validated. Searches for and creates the matching third parties (SIRET, EU VAT
+number, company/person name).
     """,
 
     'author': "Aurélien Dumaine",

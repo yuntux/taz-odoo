@@ -74,6 +74,18 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
    fiche journal (onglets "Paiements entrants"/"Paiements sortants"), via deux `xpath` dans
    `views/account_journal_views.xml` ciblant `payment_account_id` par page (`inbound_payment_settings`
    / `outbound_payment_settings`).
+9. **Internationalisation (2026-12-11, demande explicite)** : tous les libellés de champs, `help`,
+   messages `_()` et textes de vue du module ont été réécrits en anglais (source), et le français
+   d'origine préservé dans `i18n/fr.po` (généré via `--i18n-export`, complété manuellement) — aucun
+   changement de comportement pour un utilisateur `lang=fr_FR` (vérifié en relisant les traductions
+   en base après installation). Exclus volontairement de la traduction : les motifs de
+   correspondance contre les réponses de l'API Sage elle-même (`"existe déjà"` dans
+   `res_partner.py`, `_SAGE_SUCCESS_MESSAGE_RE` dans `account_move.py`) — Sage répond toujours en
+   français, quelle que soit la langue Odoo, les traduire casserait la détection. Les commentaires
+   de code et `SPEC.md`/`README.rst` restent en l'état (hors périmètre de l'i18n Odoo). **Piège
+   découvert en le faisant** : les utilisateurs réels de ce dossier ont `lang=fr_FR` — un test qui
+   vérifie le contenu littéral d'un message `_()` doit donc attendre le texte **français** (celui
+   que verra un vrai utilisateur), pas le texte source anglais brut.
 
 ### 0.3 Vérifications bac à sable avant mise en prod
 

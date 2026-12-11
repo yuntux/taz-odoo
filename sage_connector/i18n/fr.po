@@ -1,0 +1,642 @@
+# Translation of Odoo Server.
+# This file contains the translation of the following modules:
+# 	* sage_connector
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Odoo Server 18.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-11 22:25+0000\n"
+"PO-Revision-Date: 2026-12-11 22:25+0000\n"
+"Last-Translator: \n"
+"Language-Team: \n"
+"Language: fr\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: \n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_journal.py:0
+msgid "%(journal)s: a Sage sync end date cannot be set without a start date."
+msgstr ""
+"%(journal)s : impossible de renseigner une date de fin de synchronisation "
+"Sage sans date de début."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_journal.py:0
+msgid "%(journal)s: the Sage sync end date must be later than the start date."
+msgstr ""
+"%(journal)s : la date de fin de synchronisation Sage doit être postérieure à"
+" la date de début."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
+msgid ""
+"%(partner)s already has a Sage code for this role -- probably resolved in "
+"the meantime. Close this wizard without validating it."
+msgstr ""
+"%(partner)s a déjà un code sur Sage pour ce rôle -- probablement résolu "
+"entre-temps. Fermez ce wizard sans le valider."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid "%(role)s code found and saved on Sage: %(code)s"
+msgstr "Code %(role)s trouvé et enregistré sur Sage : %(code)s"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid ""
+".\n"
+"                            Complete its record before validating."
+msgstr ""
+".\n"
+"                            Complétez sa fiche avant de valider."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move.py:0
+msgid ""
+"A Sage code was found for %(partner)s but could not be saved because its "
+"record is protected (already invoiced): only an accounting user can save it."
+" Ask them to open the record and use the \"Search / create on Sage\" button."
+msgstr ""
+"Un code Sage a été trouvé pour %(partner)s mais n'a pas pu être enregistré "
+"car sa fiche est protégée (déjà facturée) : seul un utilisateur du service "
+"comptabilité peut l'enregistrer. Demandez-lui d'ouvrir la fiche et "
+"d'utiliser le bouton « Rechercher / créer sur Sage »."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_journal__sage_sync_date_start
+msgid ""
+"Activates the export to Sage for this journal. Only pieces whose posting "
+"date is strictly later than this date are concerned. Empty = this journal is"
+" not synced with Sage."
+msgstr ""
+"Active l'export vers Sage pour ce journal. Seules les pièces dont la date de"
+" comptabilisation est strictement postérieure à cette date sont concernées. "
+"Vide = ce journal n'est pas synchronisé avec Sage."
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid "Cancel"
+msgstr "Annuler"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
+msgid ""
+"Cannot create this third party on Sage: %(missing)s missing on its Odoo "
+"record. Complete the record before trying again."
+msgstr ""
+"Impossible de créer ce tiers sur Sage : %(missing)s manquant(s) sur sa fiche"
+" Odoo. Complétez la fiche avant de réessayer."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move_line.py:0
+msgid ""
+"Cannot delete a line of a piece already sent to Sage: %(names)s. The piece "
+"must be reversed instead of modifying its lines."
+msgstr ""
+"Impossible de supprimer une ligne d'une pièce déjà envoyée à Sage : "
+"%(names)s. Il faut contre-passer la pièce plutôt que d'en modifier les "
+"lignes."
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__sage_partner_resolve_wizard__mode__choose
+msgid "Choose a candidate"
+msgstr "Choisir un candidat"
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__sage_partner_resolve_wizard__role__client
+msgid "Client"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__code
+msgid "Code"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_res_company
+msgid "Companies"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_res_config_settings
+msgid "Config Settings"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_res_partner
+msgid "Contact"
+msgstr ""
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid ""
+"Could not create third party %(code)s: a third party with this code already "
+"exists in Sage, but is not shared with your company. Contact the accounting "
+"department so they can share this third party with your company on Sage, "
+"then try again."
+msgstr ""
+"Impossible de créer le tiers %(code)s : un tiers portant ce code existe déjà"
+" dans Sage, mais n'est pas partagé avec votre société. Contactez le service "
+"comptabilité pour qu'il partage ce tiers avec votre société sur Sage, puis "
+"réessayez."
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__sage_partner_resolve_wizard__mode__create
+msgid "Create a new third party"
+msgstr "Créer un nouveau tiers"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__create_uid
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__create_uid
+msgid "Created by"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__create_date
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__create_date
+msgid "Created on"
+msgstr ""
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid ""
+"Creating third party %(code)s on Sage failed. See the server logs for "
+"details, or contact the accounting department if the problem persists."
+msgstr ""
+"La création du tiers %(code)s sur Sage a échoué. Voir les logs serveur pour "
+"le détail, ou contactez le service comptabilité si le problème persiste."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__display_name
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__display_name
+msgid "Display Name"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_res_company__sage_api_endpoint
+#: model:ir.model.fields,help:sage_connector.field_res_config_settings__sage_api_endpoint
+msgid "E.g.: https://my-company.em.cloud-by-sage.fr"
+msgstr "Ex: https://my-company.em.cloud-by-sage.fr"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
+msgid "Enter a code to create the third party."
+msgstr "Saisissez un code pour créer le tiers."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__id
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__id
+msgid "ID"
+msgstr ""
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_contact_form_sage_connector
+msgid "IDs"
+msgstr "Identifiants"
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_journal
+msgid "Journal"
+msgstr ""
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move.py:0
+msgid ""
+"Journal %(journal)s has no default Sage analytic axis/section configured "
+"(required for lines on a class %(classes)s account)."
+msgstr ""
+"Le journal %(journal)s n'a pas d'axe/section analytique Sage par défaut "
+"configuré (requis pour les lignes sur un compte de classe %(classes)s)."
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_move
+msgid "Journal Entry"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_move_line
+msgid "Journal Item"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_journal__sage_journal_code
+msgid ""
+"Journal code expected by Sage (field 'codeJournal') -- do not assume it "
+"matches the Odoo journal code."
+msgstr ""
+"Code journal attendu par Sage (champ 'codeJournal') -- ne pas supposer qu'il"
+" correspond au code journal Odoo."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__write_uid
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__write_uid
+msgid "Last Updated by"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__write_date
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__write_date
+msgid "Last Updated on"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__selected_candidate_id
+msgid "Link this existing third party"
+msgstr "Rattacher ce tiers existant"
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_res_company__sage_api_token
+#: model:ir.model.fields,help:sage_connector.field_res_config_settings__sage_api_token
+msgid "May change on Sage's side (token rotation)."
+msgstr "Peut être amené à changer côté Sage (rotation du token)."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__missing_required_label
+msgid "Missing Required Label"
+msgstr ""
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid ""
+"Missing field(s) on the third party's record before it can be created on "
+"Sage:"
+msgstr ""
+"Champ(s) manquant(s) sur la fiche du tiers avant de pouvoir le créer sur "
+"Sage :"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__mode
+msgid "Mode"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__name
+msgid "Name"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__new_code
+msgid "New third party code"
+msgstr "Code du nouveau tiers"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move.py:0
+msgid ""
+"No Sage code found for third party %(partner)s. Open its contact record and "
+"use the \"Search / create on Sage\" button before validating this piece."
+msgstr ""
+"Aucun code Sage trouvé pour le tiers %(partner)s. Ouvrez sa fiche contact et"
+" utilisez le bouton « Rechercher / créer sur Sage » avant de valider cette "
+"pièce."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid ""
+"Only an accounting user can search for or create a Sage third-party code."
+msgstr ""
+"Seul un utilisateur du service comptabilité peut rechercher ou créer un code"
+" tiers Sage."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_journal__sage_sync_date_end
+msgid ""
+"Optional. If set, only pieces whose posting date is strictly earlier than "
+"this date remain concerned (used to close an export window, e.g. switching "
+"to another system). Empty = no upper bound."
+msgstr ""
+"Optionnel. Si renseignée, seules les pièces dont la date de comptabilisation"
+" est strictement antérieure à cette date restent concernées (pour clore une "
+"fenêtre de synchronisation, ex. bascule vers un autre système). Vide = pas "
+"de borne haute."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__partner_id
+msgid "Partner"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_payment_method_line
+msgid "Payment Methods"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_sage_partner_resolve_wizard
+msgid "Resolving a third party on Sage"
+msgstr "Résolution d'un tiers sur Sage"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid "Resolving the %(role)s third party on Sage"
+msgstr "Résolution du tiers %(role)s sur Sage"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__role
+msgid "Role"
+msgstr ""
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid "Sage"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_company__sage_api_endpoint
+#: model:ir.model.fields,field_description:sage_connector.field_res_config_settings__sage_api_endpoint
+msgid "Sage - API base URL"
+msgstr "Sage - URL de base de l'API"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_company__sage_api_token
+#: model:ir.model.fields,field_description:sage_connector.field_res_config_settings__sage_api_token
+msgid "Sage - Bearer token"
+msgstr "Sage - Token Bearer"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_journal__sage_axe_analytique
+msgid "Sage - Default analytic axis"
+msgstr "Sage - Axe analytique par défaut"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_journal__sage_section_analytique
+msgid "Sage - Default analytic section"
+msgstr "Sage - Section analytique par défaut"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_company__sage_etablissement_code
+#: model:ir.model.fields,field_description:sage_connector.field_res_config_settings__sage_etablissement_code
+msgid "Sage - Establishment code"
+msgstr "Sage - Code établissement"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_journal__sage_journal_code
+msgid "Sage - Journal code"
+msgstr "Sage - Code journal"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_payment_method_line__sage_mode_paiement
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_account_journal_form_sage_connector
+msgid "Sage - Settlement mode"
+msgstr "Sage - Mode de règlement"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_journal__sage_sync_date_start
+msgid "Sage - Sync from"
+msgstr "Sage - Synchroniser à partir du"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_journal__sage_sync_date_end
+msgid "Sage - Sync until"
+msgstr "Sage - Synchroniser jusqu'au"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_tax_repartition_line__sage_profil_tva
+msgid "Sage - VAT profile"
+msgstr "Sage - Profil de TVA"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_tax__sage_profil_tva_ht
+msgid "Sage - VAT profile (net amount)"
+msgstr "Sage - Profil de TVA (HT)"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_connector_res_config_settings
+msgid "Sage Connector"
+msgstr "Connecteur Sage"
+
+#. module: sage_connector
+#: model:ir.actions.server,name:sage_connector.ir_cron_sage_connector_process_pending_ir_actions_server
+msgid "Sage Connector: daily catch-up send of pending journal entries"
+msgstr ""
+"Sage Connector : envoi quotidien de rattrapage des écritures en attente"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_account_journal_form_sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_connector_res_config_settings
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_tax_form_sage_connector
+msgid "Sage FRP 1000"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_bank_statement_line__sage_sync_status
+#: model:ir.model.fields,field_description:sage_connector.field_account_move__sage_sync_status
+msgid "Sage Sync Status"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_client_code
+#: model:ir.model.fields,field_description:sage_connector.field_res_users__sage_client_code
+msgid "Sage client third-party code"
+msgstr "Code tiers Sage client"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/sage_client.py:0
+msgid ""
+"Sage connector inactive for company %(company)s: the API URL, the token or "
+"the establishment code are not all set (Accounting > Configuration > Sage "
+"FRP 1000)."
+msgstr ""
+"Connecteur Sage inactif pour la société %(company)s : l'URL de l'API, le "
+"token ou le code établissement ne sont pas tous renseignés (Comptabilité > "
+"Configuration > Sage FRP 1000)."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid ""
+"Sage returns a different %(role)s code (%(code)s) -- check manually before "
+"changing anything."
+msgstr ""
+"Sage renvoie un code %(role)s différent (%(code)s) -- vérifiez manuellement "
+"avant de changer quoi que ce soit."
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_sage_partner_resolve_wizard_candidate
+msgid "Sage third-party candidate found by the search cascade"
+msgstr "Candidat tiers Sage trouvé par la cascade de recherche"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_vendor_code
+#: model:ir.model.fields,field_description:sage_connector.field_res_users__sage_vendor_code
+msgid "Sage vendor third-party code"
+msgstr "Code tiers Sage fournisseur"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_company_form_sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_contact_form_sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_form_sage_connector
+msgid "Search / create the client code"
+msgstr "Rechercher / créer le code client"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_company_form_sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_contact_form_sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_partner_form_sage_connector
+msgid "Search / create the vendor code"
+msgstr "Rechercher / créer le code fournisseur"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
+msgid "Select a third party from the list."
+msgstr "Sélectionnez un tiers dans la liste."
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__account_move__sage_sync_status__sent
+msgid "Sent"
+msgstr "Envoyé"
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_tax
+msgid "Tax"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model,name:sage_connector.model_account_tax_repartition_line
+msgid "Tax Repartition Line"
+msgstr ""
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_journal__sage_axe_analytique
+msgid ""
+"Technical value required by Sage on every line on a class 6/7 account "
+"(axeAnalytique) -- unrelated to Odoo's own analytic accounting."
+msgstr ""
+"Valeur technique exigée par Sage sur toute ligne de classe 6/7 "
+"(axeAnalytique) -- sans rapport avec l'analytique Odoo."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_journal__sage_section_analytique
+msgid ""
+"Technical value required by Sage on every line on a class 6/7 account "
+"(sectionAnalytique) -- unrelated to Odoo's own analytic accounting."
+msgstr ""
+"Valeur technique exigée par Sage sur toute ligne de classe 6/7 "
+"(sectionAnalytique) -- sans rapport avec l'analytique Odoo."
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid ""
+"The Sage API returned nothing for this third party -- create a new third "
+"party with this code?"
+msgstr ""
+"L'API Sage n'a rien renvoyé pour ce tiers -- créer un nouveau tiers avec ce "
+"code ?"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid "The Sage API returned several possible third parties -- pick one."
+msgstr "L'API Sage a renvoyé plusieurs tiers possibles -- choisissez-en un."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move.py:0
+msgid ""
+"These pieces have already been sent to Sage and can no longer be deleted: "
+"%(names)s. They must be reversed instead of deleted."
+msgstr ""
+"Ces pièces ont déjà été envoyées à Sage et ne peuvent plus être supprimées :"
+" %(names)s. Il faut les contre-passer plutôt que les supprimer."
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__candidate_ids
+msgid "Third parties found on Sage"
+msgstr "Tiers trouvés sur Sage"
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/res_partner.py:0
+msgid "This third party already has a %(role)s code on Sage."
+msgstr "Ce tiers a déjà un code %(role)s sur Sage."
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__account_move__sage_sync_status__to_send
+msgid "To send"
+msgstr "À envoyer"
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__account_move__sage_sync_status__to_update
+msgid "To update"
+msgstr "À mettre à jour"
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid "Validate"
+msgstr "Valider"
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_res_company__sage_etablissement_code
+#: model:ir.model.fields,help:sage_connector.field_res_config_settings__sage_etablissement_code
+msgid ""
+"Value of the 'etablissement' field, required on every imported journal entry"
+" line (e.g. 'ETS1-S01' in the official documentation). Also used as the "
+"SData URL segment -- confirmed identical to the establishment on every "
+"establishment of this dossier."
+msgstr ""
+"Valeur du champ 'etablissement', obligatoire sur chaque ligne d'écriture "
+"importée (ex. observé dans la documentation officielle : 'ETS1-S01'). Sert "
+"aussi de segment d'URL SData -- confirmé identique à l'établissement sur "
+"tous les établissements de ce dossier."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_payment_method_line__sage_mode_paiement
+msgid ""
+"Value of the Sage field 'modePaiement' (e.g. 'VIR', 'LCR', 'CHQ', 'PREL') "
+"sent on the collective line of a piece using this payment method. Optional "
+"-- if empty, 'modePaiement' is simply not sent."
+msgstr ""
+"Valeur du champ Sage 'modePaiement' (ex: 'VIR', 'LCR', 'CHQ', 'PREL') à "
+"envoyer sur la ligne collectif d'une pièce utilisant cette méthode de "
+"paiement. Optionnel -- si vide, 'modePaiement' n'est simplement pas envoyé."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_tax_repartition_line__sage_profil_tva
+msgid ""
+"Value of the Sage field 'profilTVA' sent on the VAT line generated by this "
+"specific distribution -- lets you distinguish deductible/collected for the "
+"same tax (e.g. self-assessed intra-community VAT)."
+msgstr ""
+"Valeur du champ Sage 'profilTVA' envoyée sur la ligne de TVA générée par "
+"cette répartition précise -- permet de distinguer déductible/collecté pour "
+"une même taxe (ex. TVA intracommunautaire autoliquidée)."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_tax__sage_profil_tva_ht
+msgid ""
+"Value of the Sage field 'profilTVA' sent on the net-amount line (class 6/7) "
+"carrying this tax -- unrelated to analytic accounting, this is how Sage "
+"derives the associated VAT account (class 4). Optional, omitted if empty or "
+"if several taxes apply to the same line."
+msgstr ""
+"Valeur du champ Sage 'profilTVA' envoyée sur la ligne HT (classe 6/7) "
+"portant cette taxe -- sans rapport avec l'analytique, c'est Sage qui en "
+"déduit le compte de TVA (classe 4) associé. Optionnel, omis si vide ou si "
+"plusieurs taxes s'appliquent à la même ligne."
+
+#. module: sage_connector
+#: model:ir.model.fields.selection,name:sage_connector.selection__sage_partner_resolve_wizard__role__vendor
+msgid "Vendor"
+msgstr "Fournisseur"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard_candidate__wizard_id
+msgid "Wizard"
+msgstr ""

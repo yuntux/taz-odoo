@@ -18,15 +18,15 @@ class TestSageConnector(TransactionCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.company = cls.env.company
-        # La résolution manuelle d'un code Sage (boutons/wizard) est réservée à la comptabilité
-        # (§7.1) -- l'utilisateur de test par défaut doit en faire partie pour les tests qui ne
-        # portent pas spécifiquement sur cette restriction (cf. `non_adv_user` ci-dessous, créé
-        # séparément par les tests qui testent justement l'absence de ce groupe).
+        # Manually resolving a Sage code (buttons/wizard) is reserved to accounting users -- the
+        # default test user must belong to that group for tests that aren't specifically about
+        # this restriction (cf. `non_adv_user` below, created separately by the tests that
+        # precisely test the absence of this group).
         cls.env.user.groups_id |= cls.env.ref('account.group_account_user')
-        # Les paramètres API société sont volontairement laissés vides : aucun test ne doit
-        # déclencher un vrai appel réseau (SDataClient() lève alors immédiatement UserError,
-        # avalée par le connecteur -- rapide et déterministe). Chaque test qui a besoin d'un client
-        # fonctionnel patche SDataClient directement.
+        # The company's API settings are deliberately left empty: no test should trigger a real
+        # network call (SDataClient() then immediately raises UserError, swallowed by the
+        # connector -- fast and deterministic). Each test that needs a working client patches
+        # SDataClient directly.
         cls.journal = cls.env['account.journal'].search([
             ('type', '=', 'general'), ('company_id', '=', cls.company.id),
         ], limit=1)
@@ -65,15 +65,14 @@ class TestSageConnector(TransactionCase):
             ]
         move = self.env['account.move'].create(vals)
         if post:
-            # Un essai d'envoi réel est tenté ici (SDataClient non simulé) : il échoue
-            # silencieusement (pas de serveur réel sur ce faux endpoint), la pièce reste
-            # 'to_send' -- exactement ce qu'on veut pour ensuite contrôler l'envoi via un client
-            # simulé dans le test.
+            # A real send is attempted here (SDataClient not mocked): it fails silently (no real
+            # server on this fake endpoint), the piece stays 'to_send' -- exactly what we want so
+            # the test can then control the send through a mocked client.
             move.action_post()
         return move
 
     # ------------------------------------------------------------------
-    # Portée (§6.2.1 point 0)
+    # Scope
     # ------------------------------------------------------------------
 
     def test_move_in_scope_after_journal_start_date(self):
@@ -125,7 +124,7 @@ class TestSageConnector(TransactionCase):
         self.journal.sage_sync_date_end = False
 
     # ------------------------------------------------------------------
-    # Mapping écriture (§6.3)
+    # Journal entry mapping
     # ------------------------------------------------------------------
 
     def test_journal_entry_lines_are_balanced_debit_credit(self):
@@ -145,17 +144,17 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(income['typeCompte'], 'G')
         self.assertEqual(receivable['typeCompte'], 'X')
         for op in operations:
-            # Identifiant Odoo stable, pas la séquence lisible (demandé explicitement le
-            # 2026-12-11) -- `self.name` reste porté par `LibellePiece`/`sInvoiceNumber`.
+            # Stable Odoo id, not the human-readable sequence -- `self.name` is still carried
+            # by `LibellePiece`/`sInvoiceNumber`.
             self.assertEqual(op['numeroPiece'], str(move.id))
             self.assertEqual(op['LibellePiece'], move.name)
             self.assertEqual(op['sInvoiceNumber'], move.name)
             self.assertEqual(op['SessionImport'], {'$uuid': 'session'})
 
     def test_analytic_line_added_after_class_6_or_7_account(self):
-        # Valeur technique exigée par Sage sur les comptes de classe 6/7 (axeAnalytique/
-        # sectionAnalytique), sans rapport avec l'analytique Odoo (confirmé en bac à sable le
-        # 2026-12-10/11, SPEC.md §6.3.2) -- une ligne "A" doit suivre la ligne "G" correspondante.
+        # Technical value required by Sage on class 6/7 accounts (axeAnalytique/
+        # sectionAnalytique), unrelated to Odoo's own analytic accounting -- an "A" line must
+        # follow the matching "G" line.
         self.journal.write({'sage_axe_analytique': 'AXE', 'sage_section_analytique': 'REP-AREPR-ANAR-N'})
         class7_account = self.env['account.account'].create({
             'code': '799911', 'name': 'Prestations classe 7 (test)', 'account_type': 'income',
@@ -233,8 +232,8 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(by_account[self.income_account.code]['typeCompte'], 'G')
 
     def test_mode_paiement_from_partner_preferred_payment_method(self):
-        # `account.move.preferred_payment_method_line_id` lit déjà le bon sens (entrant pour une
-        # facture client, sortant pour une facture fournisseur) -- ajouté le 2026-12-11.
+        # `account.move.preferred_payment_method_line_id` already reads the right direction
+        # (inbound for a customer invoice, outbound for a vendor invoice).
         inbound_method_line = self.env['account.payment.method.line'].create({
             'payment_method_id': self.env.ref('account.account_payment_method_manual_in').id,
             'journal_id': self.journal.id,
@@ -270,10 +269,10 @@ class TestSageConnector(TransactionCase):
             self.assertNotIn('modePaiement', op)
 
     def test_profil_tva_on_ht_line_with_single_tax(self):
-        # Le profil HT (`sage_profil_tva_ht`, sur `account.tax`) -- ajouté le 2026-12-11.
-        # `move_type: 'entry'` (comme `_create_move`) : une facture (`in_invoice`) recalcule
-        # automatiquement ses lignes de taxe à l'écriture de `tax_ids`, en conflit avec des
-        # lignes construites à la main -- une écriture diverse n'a pas ce recalcul.
+        # The net-amount profile (`sage_profil_tva_ht`, on `account.tax`).
+        # `move_type: 'entry'` (like `_create_move`): an invoice (`in_invoice`) automatically
+        # recomputes its tax lines when `tax_ids` is written, which conflicts with hand-built
+        # lines -- a miscellaneous journal entry doesn't have that recompute.
         tax = self.env['account.tax'].create({
             'name': 'TVA test déductible', 'amount_type': 'percent', 'amount': 0.0,
             'type_tax_use': 'purchase', 'sage_profil_tva_ht': 'TDITN',
@@ -297,9 +296,9 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(ht_op['profilTVA'], 'TDITN')
 
     def test_profil_tva_on_tax_line_via_repartition_line(self):
-        # Le profil de la ligne de TVA elle-même (`sage_profil_tva`, sur
-        # `account.tax.repartition.line`) -- peut différer du profil HT (ex. TVA
-        # intracommunautaire autoliquidée, déductible ≠ collecté pour une même taxe).
+        # The profile of the VAT line itself (`sage_profil_tva`, on
+        # `account.tax.repartition.line`) -- can differ from the net-amount profile (e.g.
+        # self-assessed intra-community VAT, deductible != collected for the same tax).
         tax = self.env['account.tax'].create({
             'name': 'TVA test autoliquidée', 'amount_type': 'percent', 'amount': 20.0,
             'type_tax_use': 'purchase',
@@ -390,10 +389,10 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(move._sage_document_type(), 'FC')
 
     def test_document_type_fci_for_intragroup_client(self):
-        # Volontairement pas de vrai res.company créé ici : ça déclenche une cascade de recalculs
-        # (customer_book_goal/project_accounting) sans rapport, fragile sur cet environnement de
-        # test -- on mocke directement le prédicat testé par ailleurs (recherche simple, peu de
-        # risque) pour isoler `_sage_document_type()`.
+        # Deliberately no real res.company created here: it triggers an unrelated cascade of
+        # recomputes (customer_book_goal/project_accounting), fragile in this test environment --
+        # the predicate under test is mocked directly instead (simple search, low risk) to
+        # isolate `_sage_document_type()`.
         sale_journal = self.env['account.journal'].search([
             ('type', '=', 'sale'), ('company_id', '=', self.company.id),
         ], limit=1)
@@ -437,7 +436,7 @@ class TestSageConnector(TransactionCase):
             self.assertEqual(move._sage_document_type(), 'AF')
 
     # ------------------------------------------------------------------
-    # Envoi groupé (§6.2.1 point 3)
+    # Sending
     # ------------------------------------------------------------------
 
     def test_process_pending_batch_marks_matched_piece_as_sent(self):
@@ -455,10 +454,10 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(move.sage_sync_status, 'sent')
 
     def test_process_pending_batch_marks_sent_despite_sage_own_piece_number(self):
-        # Sur ce dossier Sage, le message de succès cite un numéro généré par Sage, pas le
-        # `numeroPiece` envoyé (constaté en bac à sable le 2026-12-10/11, SPEC.md §6.3.4) -- la
-        # pièce doit tout de même être marquée `sent` : un `$batch` par pièce désormais, la seule
-        # présence d'un message de succès suffit, pas besoin de corréler nommément.
+        # On this Sage dossier, the success message cites a number generated by Sage, not the
+        # `numeroPiece` sent (confirmed in the sandbox) -- the piece must still be marked `sent`:
+        # one `$batch` per piece now, the mere presence of a success message is enough, no need
+        # to correlate by name.
         move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         fake_result = {
             '$resources': [
@@ -472,11 +471,10 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(move.sage_sync_status, 'sent')
 
     def test_process_pending_batch_one_rejected_piece_does_not_block_the_other(self):
-        # Un `$batch` distinct par pièce (corrigé le 2026-12-11, SPEC.md §6.2.1 point 3) : le rejet
-        # de l'une n'a plus aucun effet sur l'autre, chacune a son propre appel. L'ordre de
-        # traitement par `_sage_process_pending_batch` n'est pas garanti (ordre par défaut de
-        # `search()`, pas forcément l'ordre de création) -- on identifie donc chaque appel par le
-        # `numeroPiece` qu'il porte plutôt que de supposer un ordre.
+        # One distinct `$batch` per piece: rejecting one no longer has any effect on the other,
+        # each has its own call. The processing order of `_sage_process_pending_batch` isn't
+        # guaranteed (default `search()` order, not necessarily the creation order) -- each call
+        # is therefore identified by the `numeroPiece` it carries rather than assuming an order.
         move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         move2 = self._create_move(date(2027, 1, 16), with_lines=True, post=True)
         rejected_result = {
@@ -531,8 +529,8 @@ class TestSageConnector(TransactionCase):
         self.assertEqual(move.sage_sync_status, 'to_send')
 
     def test_process_pending_batch_sends_one_batch_per_piece(self):
-        # L'ordre de traitement n'est pas garanti (cf. test ci-dessus) -- on retrouve chaque appel
-        # par le `numeroPiece` qu'il porte plutôt que de supposer l'ordre des appels.
+        # Processing order isn't guaranteed (cf. test above) -- each call is matched back by the
+        # `numeroPiece` it carries rather than assuming the order of calls.
         move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         move2 = self._create_move(date(2027, 1, 16), with_lines=True, post=True)
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
@@ -540,7 +538,7 @@ class TestSageConnector(TransactionCase):
             self.env['account.move']._sage_process_pending_batch()
         self.assertEqual(
             mocked_client_cls.return_value.batch.call_count, 2,
-            "Un `$batch` distinct par pièce, plus de lot partagé (SPEC.md §6.2.1 point 3)",
+            "One distinct `$batch` per piece, no more shared batch",
         )
         calls_by_piece = {}
         for call in mocked_client_cls.return_value.batch.call_args_list:
@@ -563,7 +561,7 @@ class TestSageConnector(TransactionCase):
             )
 
     # ------------------------------------------------------------------
-    # Suppression (§6.2.2)
+    # Deletion
     # ------------------------------------------------------------------
 
     def test_unlink_blocked_once_sent(self):
@@ -585,7 +583,7 @@ class TestSageConnector(TransactionCase):
             move.line_ids[0].unlink()
 
     # ------------------------------------------------------------------
-    # Protection des codes Sage sur un tiers déjà facturé
+    # Protecting Sage codes on an already-invoiced third party
     # ------------------------------------------------------------------
 
     def test_sage_codes_are_in_protected_field_list(self):
@@ -729,12 +727,15 @@ class TestSageConnector(TransactionCase):
         with patch.object(res_partner_module, 'SDataClient', return_value=fake_client):
             with self.assertRaises(UserError) as ctx:
                 partner._sage_create_role('vendor', code='401TOTAL')
+        # Real users of this dossier have `lang = fr_FR` (cf. i18n/fr.po) -- the message a user of
+        # this instance actually sees is therefore in French, despite the English source text of
+        # the raw message.
         self.assertIn('partagé', str(ctx.exception))
         self.assertFalse(partner.sage_vendor_code)
 
     def test_create_role_shows_generic_message_for_unrecognized_sage_errors(self):
-        # Même un diagnostic Sage qu'on ne reconnaît pas (ou si le texte évolue un jour) doit
-        # ressortir comme un message propre pour l'utilisateur -- jamais la trace technique brute.
+        # Even a Sage diagnosis we don't recognize (or if the text changes one day) must surface
+        # as a clean message for the user -- never the raw technical trace.
         partner = self.env['res.partner'].create({'name': 'Tiers Sage Test'})
 
         def raise_other(self, operations):
@@ -904,7 +905,7 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_etablissement_code': 'MC2I',
+            'sage_etablissement_code': 'ETS1',
         })
         client = SDataClient(self.env)
         fake_response = type('FakeResponse', (), {
@@ -920,13 +921,13 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_etablissement_code': 'MC2I',
+            'sage_etablissement_code': 'ETS1',
         })
         client = SDataClient(self.env)
-        # Reproduit le cas observé en prod : session + plusieurs lignes en succès (201), suivies
-        # d'une ligne en échec dont le diagnostic est niché sous sa propre clé "$" (pas directement
-        # sous "$diagnoses", ni de "$httpStatus" du tout sur cette ressource) -- le tout dépassant
-        # largement 500 caractères avant d'atteindre cette ligne en échec.
+        # Reproduces the case observed in production: session + several successful lines (201),
+        # followed by one failed line whose diagnosis is nested under its own "$" key (not
+        # directly under "$diagnoses", nor any "$httpStatus" at all on this resource) -- all of it
+        # well past 500 characters before reaching this failed line.
         padding = [{'$httpStatus': 201, '$httpMethod': 'POST', '$etag': 'X' * 60}] * 10
         failing_resource = {
             '$milliseconds': '6.6990',
@@ -946,12 +947,12 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'fake-token',
-            'sage_etablissement_code': 'MC2I',
+            'sage_etablissement_code': 'ETS1',
         })
         client = SDataClient(self.env)
-        # Reproduit un rollback de $batch (toutes les opérations réussies individuellement, mais
-        # annulées globalement) : le diagnostic est niché sous une clé "$batch" dédiée, pas sous
-        # "$" ni dans une ressource en échec (toutes montrent 201/200).
+        # Reproduces a $batch rollback (every operation individually succeeded, but globally
+        # cancelled): the diagnosis is nested under a dedicated "$batch" key, not under "$" nor
+        # in a failed resource (all show 201/200).
         body = {
             '$resources': [
                 {'$httpStatus': 201, '$httpMethod': 'POST'},
@@ -978,11 +979,11 @@ class TestSageConnector(TransactionCase):
         self.company.write({
             'sage_api_endpoint': 'https://sage.example.com',
             'sage_api_token': 'SUPER-SECRET-TOKEN',
-            'sage_etablissement_code': 'MC2I',
+            'sage_etablissement_code': 'ETS1',
         })
         client = SDataClient(self.env)
         command = client._as_curl_command(
-            'POST', 'https://sage.example.com/compta/server/sdata/MC2I/$batch', {'a': 1},
+            'POST', 'https://sage.example.com/compta/server/sdata/ETS1/$batch', {'a': 1},
         )
         self.assertTrue(command.startswith("curl -X POST"))
         self.assertIn("-d '{\"a\": 1}'", command)

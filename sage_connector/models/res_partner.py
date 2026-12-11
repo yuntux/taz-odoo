@@ -18,12 +18,12 @@ from .sage_client import (
 
 _logger = logging.getLogger(__name__)
 
-# Une fiche "protégée" (déjà facturée) ne doit pouvoir être modifiée, codes Sage inclus, que par un
-# ADV -- mêmes règles que les autres données comptables du tiers (cf. project_accounting).
+# A "protected" record (already invoiced) must only be editable, Sage codes included, by a sales
+# admin -- same rules as the third party's other accounting data (cf. project_accounting).
 PROTECTED_FIELD_LIST.extend(['sage_client_code', 'sage_vendor_code'])
 
-# Jointure SData à utiliser pour chaque critère exact de la cascade de recherche (§7.4.2), dans
-# l'ordre où ils sont essayés : SIRET, puis SIREN (noSiren), puis TVA intracommunautaire.
+# SData join field to use for each exact criterion of the search cascade, in the order they are
+# tried: SIRET, then SIREN (noSiren), then EU VAT number.
 _SAGE_JOIN_FIELD_BY_CRITERION = {
     'siret': 'tiers.codeSIRET',
     'siren': 'tiers.noSiren',
@@ -34,11 +34,11 @@ _SAGE_JOIN_FIELD_BY_CRITERION = {
 class ResPartner(models.Model):
     _inherit = 'res.partner'
 
-    sage_client_code = fields.Char(string="Code tiers Sage client", readonly=True, copy=False)
-    sage_vendor_code = fields.Char(string="Code tiers Sage fournisseur", readonly=True, copy=False)
+    sage_client_code = fields.Char(string="Sage client third-party code", readonly=True, copy=False)
+    sage_vendor_code = fields.Char(string="Sage vendor third-party code", readonly=True, copy=False)
 
     # ------------------------------------------------------------------
-    # Payload (mapping tiers comptables, SPEC.md §7.3)
+    # Payload (accounting third-party mapping)
     # ------------------------------------------------------------------
 
     def _sage_build_payload(self):
@@ -61,9 +61,9 @@ class ResPartner(models.Model):
                 },
             }],
         }
-        # Envoyés seulement s'ils sont renseignés côté Odoo (§7.3.1) -- aident la cascade de
-        # recherche (§7.4.2) à retrouver ce tiers la prochaine fois, et évitent de créer un tiers
-        # incomplet alors que ces données sont déjà connues.
+        # Only sent if set on the Odoo side -- helps the search cascade find this third party
+        # again next time, and avoids creating an incomplete third party when this data is
+        # already known.
         if self.siret:
             payload['codeSIRET'] = self.siret
         if self.siren:
@@ -83,35 +83,35 @@ class ResPartner(models.Model):
 
     @staticmethod
     def _sage_eq_filter(field, value):
-        """Construit une clause `<field> eq '<value>'` en échappant le guillemet simple (doublé,
-        convention OData) -- un nom/SIRET/TVA contenant une apostrophe (ex. "L'Oréal") casserait
-        sinon la syntaxe du filtre envoyé à Sage.
+        """Builds a `<field> eq '<value>'` clause, escaping the single quote (doubled, OData
+        convention) -- a name/SIRET/VAT number containing an apostrophe would otherwise break
+        the filter syntax sent to Sage.
         """
         escaped = (value or '').replace("'", "''")
         return "%s eq '%s'" % (field, escaped)
 
     def _sage_exact_criteria(self):
-        """Critères exacts de la cascade (§7.4.2), dans l'ordre -- utilisé à la fois par la
-        recherche automatique silencieuse et par la cascade manuelle, pour qu'un futur critère
-        ajouté à l'un soit automatiquement pris en compte par l'autre.
+        """Exact criteria of the cascade, in order -- used both by the silent automatic search
+        and by the manual cascade, so a future criterion added to one is automatically picked up
+        by the other.
         """
         self.ensure_one()
         return (('siret', self.siret), ('siren', self.siren), ('vat', self.vat))
 
     # ------------------------------------------------------------------
-    # Cascade de recherche (§7.4.2)
+    # Search cascade
     # ------------------------------------------------------------------
 
     def _sage_try_exact_criterion(self, client, criterion, value):
-        """Interroge TClient et TFournisseur par jointure sur `criterion`, remplit chaque code de
-        rôle encore manquant si un résultat *unique* est trouvé (une correspondance ambiguë n'est
-        jamais rattachée automatiquement, même chemin que la cascade manuelle `_sage_resolve_role`
-        -- §7.4.1 point 1). Ne touche jamais un code déjà renseigné.
+        """Queries TClient and TFournisseur by joining on `criterion`, fills in each role code
+        still missing if a *unique* result is found (an ambiguous match is never attached
+        automatically, same path as the manual cascade `_sage_resolve_role`). Never touches a
+        code already set.
 
-        Renvoie `True` si un code a bien été trouvé côté Sage mais n'a pas pu être enregistré côté
-        Odoo (fiche protégée, écriture bloquée par `project_accounting` pour un utilisateur non-ADV)
-        -- pour que l'appelant puisse distinguer ce cas de "rien trouvé" (cf. `_sage_ensure_partner_code`
-        dans `account_move.py`).
+        Returns `True` if a code was indeed found on Sage but could not be saved on the Odoo
+        side (protected record, write blocked by `project_accounting` for a non-sales-admin user)
+        -- so the caller can distinguish this case from "nothing found" (cf.
+        `_sage_ensure_partner_code` in `account_move.py`).
         """
         self.ensure_one()
         join_field = _SAGE_JOIN_FIELD_BY_CRITERION[criterion]
@@ -137,12 +137,12 @@ class ResPartner(models.Model):
         return blocked
 
     def _sage_search_cascade_auto(self):
-        """Recherche automatique et silencieuse, déclenchée à la validation d'une pièce (§7.4.1
-        point 1). Ne tente QUE les critères exacts (SIRET, SIREN, TVA) -- jamais la recherche par
-        nom, qui nécessite une confirmation humaine (cf. `_sage_resolve_role`, boutons manuels).
+        """Silent automatic search, triggered when a piece is validated. Only tries the exact
+        criteria (SIRET, SIREN, VAT) -- never the search by name, which requires human
+        confirmation (cf. `_sage_resolve_role`, manual buttons).
 
-        Renvoie `True` si un code a été trouvé sur Sage pour au moins un rôle mais n'a pas pu être
-        écrit (fiche protégée) -- cf. `_sage_try_exact_criterion`.
+        Returns `True` if a code was found on Sage for at least one role but could not be
+        written (protected record) -- cf. `_sage_try_exact_criterion`.
         """
         self.ensure_one()
         if self.sage_client_code and self.sage_vendor_code:
@@ -168,10 +168,9 @@ class ResPartner(models.Model):
         return blocked
 
     def _sage_search_by_name(self, client, role_entity):
-        """Recherche par nom, critère de dernier recours (§7.4.2, grilles personne morale/physique) --
-        limite connue et acceptée : sensible à la casse de la *valeur* comparée (Odoo stocke en
-        majuscules, Sage en casse mixte), ni `eq` ni `like` ne contournent ça côté Sage (cf.
-        SPEC.md §7.4.2).
+        """Search by name, last-resort criterion (company/individual grids) -- known and accepted
+        limitation: sensitive to the case of the compared *value* (Odoo stores in uppercase, Sage
+        in mixed case), neither `eq` nor `like` work around this on Sage's side.
         """
         self.ensure_one()
         if self.is_company:
@@ -184,20 +183,20 @@ class ResPartner(models.Model):
         return client.get_all_pages(role_entity, params={'where': where})
 
     def _sage_resolve_role(self, client, field_name, entity):
-        """Cascade pour un seul rôle (§7.4.2) : SIRET, puis SIREN, puis TVA, puis (si le rôle est
-        encore vide) raison sociale/nom -- s'arrête au **premier** critère qui renvoie quelque
-        chose, jamais ne descend plus bas. TODO critère "matricule" (personnes physiques) non
-        implémenté : champs Odoo et Sage non identifiés (cf. SPEC.md §4/§7.4.2).
+        """Cascade for a single role: SIRET, then SIREN, then VAT, then (if the role is still
+        empty) company/person name -- stops at the **first** criterion that returns something,
+        never falls further down. TODO: the "matricule" criterion (individuals) is not
+        implemented: the matching Odoo and Sage fields have not been identified.
 
-        Renvoie un dict :
-        - {'status': 'already_resolved'} : champ déjà rempli, Sage confirme le même code (ou
-          aucun des critères exacts n'a rien trouvé de différent) ;
-        - {'status': 'filled', 'code': ...} : champ vide, un seul résultat trouvé, code écrit ;
-        - {'status': 'differs', 'code': ...} : champ déjà rempli, Sage renvoie un code différent
-          (jamais écrasé automatiquement) ;
-        - {'status': 'ambiguous', 'candidates': [...]} : plusieurs résultats au même critère,
-          confirmation humaine requise (§7.4.2) ;
-        - {'status': 'not_found'} : rien trouvé sur aucun critère, proposer la création (§7.4.4).
+        Returns a dict:
+        - {'status': 'already_resolved'}: field already set, Sage confirms the same code (or none
+          of the exact criteria found anything different);
+        - {'status': 'filled', 'code': ...}: field empty, a single result found, code written;
+        - {'status': 'differs', 'code': ...}: field already set, Sage returns a different code
+          (never overwritten automatically);
+        - {'status': 'ambiguous', 'candidates': [...]}: several results on the same criterion,
+          human confirmation required;
+        - {'status': 'not_found'}: nothing found on any criterion, propose creation.
         """
         self.ensure_one()
         already_resolved = bool(self[field_name])
@@ -232,13 +231,13 @@ class ResPartner(models.Model):
         return {'status': 'ambiguous', 'candidates': found}
 
     # ------------------------------------------------------------------
-    # Création d'un rôle (§7.4.4)
+    # Creating a role
     # ------------------------------------------------------------------
 
     def _sage_create_role(self, role, code=None):
-        """Crée le tiers (POST gentiers/TTiers) puis le rôle demandé (EXEC creerClient/
-        creerFournisseur) dans un même $batch, et relit le Caption réel du rôle créé (Sage peut
-        re-préfixer le code fourni, cf. SPEC.md §7.4.4) avant de l'enregistrer.
+        """Creates the third party (POST gentiers/TTiers) then the requested role (EXEC
+        creerClient/creerFournisseur) in the same $batch, and rereads the actual Caption of the
+        created role (Sage may re-prefix the submitted code) before saving it.
         """
         self.ensure_one()
         client = SDataClient(self.env)
@@ -253,26 +252,26 @@ class ResPartner(models.Model):
             client.batch(operations)
         except SageConnectorError as exc:
             if "existe déjà" in str(exc):
-                # Un tiers portant ce code existe réellement dans la base Sage, mais la recherche
-                # (§7.4.2) ne l'avait trouvé par aucun critère : il existe très probablement, mais
-                # n'est pas partagé/accessible pour la société qui appelle (ici TSMN) -- constaté en
-                # bac à sable le 2026-11-08. Ce n'est pas un problème que le connecteur peut résoudre
-                # lui-même (partage à gérer côté Sage), un humain doit intervenir.
+                # A third party with this code genuinely exists in the Sage database, but the
+                # search cascade didn't find it on any criterion: it most likely exists but is
+                # not shared/accessible for the calling company (observed in the sandbox). This
+                # isn't something the connector can resolve on its own (sharing is managed on
+                # Sage's side), a human must step in.
                 raise UserError(_(
-                    "Impossible de créer le tiers %(code)s : un tiers portant ce code existe déjà "
-                    "dans Sage, mais n'est pas partagé avec votre société. Contactez le service "
-                    "comptabilité pour qu'il partage ce tiers avec votre société sur Sage, puis "
-                    "réessayez.",
+                    "Could not create third party %(code)s: a third party with this code already "
+                    "exists in Sage, but is not shared with your company. Contact the accounting "
+                    "department so they can share this third party with your company on Sage, "
+                    "then try again.",
                     code=code,
                 )) from exc
-            # Message générique si le diagnostic ne correspond à aucun cas connu (ou si le texte
-            # exact de Sage évolue un jour) -- un humain devant le wizard doit toujours voir un
-            # message propre, jamais la trace technique brute. Le détail reste dans les logs
-            # serveur pour le débogage (cf. `_logger.warning` ci-dessous).
-            _logger.warning("Sage connector: échec de création du tiers %s (%s)", code, exc)
+            # Generic message if the diagnosis doesn't match any known case (or if Sage's exact
+            # wording changes one day) -- a human in front of the wizard must always see a clean
+            # message, never the raw technical trace. The detail stays in the server logs for
+            # debugging (cf. `_logger.warning` below).
+            _logger.warning("Sage connector: failed to create third party %s (%s)", code, exc)
             raise UserError(_(
-                "La création du tiers %(code)s sur Sage a échoué. Voir les logs serveur pour le "
-                "détail, ou contactez le service comptabilité si le problème persiste.",
+                "Creating third party %(code)s on Sage failed. See the server logs for details, "
+                "or contact the accounting department if the problem persists.",
                 code=code,
             )) from exc
         role_entity = SAGE_ENTITY_PARTNER_CLIENT if role == 'client' else SAGE_ENTITY_PARTNER_VENDOR
@@ -287,7 +286,7 @@ class ResPartner(models.Model):
         return resources[0].get('Caption') if resources else None
 
     # ------------------------------------------------------------------
-    # Déclencheur manuel (§7.4.1 point 2)
+    # Manual trigger
     # ------------------------------------------------------------------
 
     @api.model
@@ -298,7 +297,7 @@ class ResPartner(models.Model):
             'params': {'title': _("Sage"), 'message': message, 'type': notification_type},
         }
 
-    _SAGE_ROLE_LABEL = {'client': "client", 'vendor': "fournisseur"}
+    _SAGE_ROLE_LABEL = {'client': "client", 'vendor': "vendor"}
     _SAGE_ROLE_INFO = {
         'client': ('sage_client_code', SAGE_ENTITY_PARTNER_CLIENT),
         'vendor': ('sage_vendor_code', SAGE_ENTITY_PARTNER_VENDOR),
@@ -311,18 +310,17 @@ class ResPartner(models.Model):
         return self._sage_resolve_button('vendor')
 
     def _sage_resolve_button(self, role):
-        """Bouton manuel, un par rôle (§7.4.1 point 2) : lance `_sage_resolve_role` et traduit son
-        résultat en toast, ou ouvre le wizard minimaliste (choix parmi plusieurs candidats, ou
-        création si rien trouvé).
+        """Manual button, one per role: runs `_sage_resolve_role` and turns its result into a
+        toast, or opens the minimal wizard (choice among several candidates, or creation if
+        nothing found).
         """
         self.ensure_one()
-        # Le `groups=` posé sur le bouton dans la vue (§7.1) ne fait que le masquer dans l'UI --
-        # ça ne bloque pas un appel direct à l'action. Même contrôle qu'exige le wizard (ACL
-        # `account.group_account_user`), vérifié ici aussi pour une vraie protection serveur.
+        # The `groups=` set on the button in the view only hides it in the UI -- it doesn't
+        # block a direct call to the action. Same check as the one the wizard requires (ACL
+        # `account.group_account_user`), also verified here for real server-side protection.
         if not self.env.user.has_group('account.group_account_user'):
             raise AccessError(_(
-                "Seul un utilisateur du service comptabilité peut rechercher ou créer un code "
-                "tiers Sage.",
+                "Only an accounting user can search for or create a Sage third-party code.",
             ))
         field_name, entity = self._SAGE_ROLE_INFO[role]
         role_label = self._SAGE_ROLE_LABEL[role]
@@ -332,17 +330,17 @@ class ResPartner(models.Model):
 
         if status == 'already_resolved':
             return self._sage_notification(
-                _("Ce tiers a déjà un code %(role)s sur Sage.", role=role_label), 'success',
+                _("This third party already has a %(role)s code on Sage.", role=role_label), 'success',
             )
         if status == 'filled':
             return self._sage_notification(_(
-                "Code %(role)s trouvé et enregistré sur Sage : %(code)s",
+                "%(role)s code found and saved on Sage: %(code)s",
                 role=role_label, code=result['code'],
             ), 'success')
         if status == 'differs':
             return self._sage_notification(_(
-                "Sage renvoie un code %(role)s différent (%(code)s) -- vérifiez manuellement avant "
-                "de changer quoi que ce soit.",
+                "Sage returns a different %(role)s code (%(code)s) -- check manually before "
+                "changing anything.",
                 role=role_label, code=result['code'],
             ), 'warning')
 
@@ -362,7 +360,7 @@ class ResPartner(models.Model):
             })
         return {
             'type': 'ir.actions.act_window',
-            'name': _("Résolution du tiers %(role)s sur Sage", role=role_label),
+            'name': _("Resolving the %(role)s third party on Sage", role=role_label),
             'res_model': 'sage.partner.resolve.wizard',
             'view_mode': 'form',
             'res_id': wizard.id,

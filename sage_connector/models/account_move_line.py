@@ -9,8 +9,8 @@ class AccountMoveLine(models.Model):
         blocked = self.filtered(lambda l: l.move_id._sage_is_locked())
         if blocked:
             raise UserError(_(
-                "Impossible de supprimer une ligne d'une pièce déjà envoyée à Sage : %(names)s. "
-                "Il faut contre-passer la pièce plutôt que d'en modifier les lignes.",
+                "Cannot delete a line of a piece already sent to Sage: %(names)s. The piece must "
+                "be reversed instead of modifying its lines.",
                 names=", ".join(blocked.mapped('move_id.name')),
             ))
         return super().unlink()

@@ -11,10 +11,10 @@ from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
-# Entités SData utilisées par ce connecteur. Le chemin de chaque entité porte son propre "dataset"
-# (ex: "gentiers/...", "cptimport/...") -- ne jamais le faire précéder d'un dataset fixé ailleurs,
-# le code établissement (SDataClient.etablissement_code) est le seul segment commun à toutes les
-# URLs (confirmé identique à `etablissement` sur tous les établissements, SPEC.md §5.2).
+# SData entities used by this connector. Each entity's path carries its own "dataset" (e.g.
+# "gentiers/...", "cptimport/...") -- never prefix it with a dataset fixed elsewhere, the
+# establishment code (SDataClient.etablissement_code) is the only segment common to every URL
+# (confirmed identical to `etablissement` on every establishment).
 SAGE_ENTITY_PARTNER = "gentiers/TTiers"
 SAGE_ENTITY_PARTNER_CLIENT = "gentiers/TClient"
 SAGE_ENTITY_PARTNER_VENDOR = "gentiers/TFournisseur"
@@ -47,9 +47,8 @@ class SDataClient:
         self.etablissement_code = company.sage_etablissement_code
         if not self.base_url or not self.token or not self.etablissement_code:
             raise UserError(_(
-                "Connecteur Sage inactif pour la société %(company)s : l'URL de l'API, le token "
-                "ou le code établissement ne sont pas tous renseignés (Comptabilité > "
-                "Configuration > Sage FRP 1000).",
+                "Sage connector inactive for company %(company)s: the API URL, the token or the "
+                "establishment code are not all set (Accounting > Configuration > Sage FRP 1000).",
                 company=company.display_name,
             ))
         self.session = requests.Session()
@@ -65,11 +64,10 @@ class SDataClient:
         )
 
     def _as_curl_command(self, method, url, body):
-        """Journalise l'appel sous forme de commande `curl` copiable-collable telle quelle dans un
-        script minimaliste pour rejouer/comprendre une erreur (SPEC.md -- débogage en prod). Le
-        token Bearer est volontairement masqué (jamais en clair dans un fichier de log qui peut
-        être copié/collé ailleurs, y compris dans cette conversation) : à remplacer par la valeur
-        de `res.company.sage_api_token` (Comptabilité > Configuration > Sage FRP 1000).
+        """Logs the call as a copy-pasteable `curl` command, ready to replay in a standalone
+        script to reproduce/understand an error. The Bearer token is deliberately masked (never
+        in clear text in a log file that could be copied elsewhere) -- replace it with the value
+        of `res.company.sage_api_token` (Accounting > Configuration > Sage FRP 1000).
         """
         parts = ["curl -X %s %s" % (method, shlex.quote(url))]
         for key, value in self.session.headers.items():
@@ -82,11 +80,10 @@ class SDataClient:
 
     @staticmethod
     def _sage_collect_diagnoses(node):
-        """Parcours récursif générique de l'objet JSON à la recherche de toute clé `$diagnoses`,
-        à n'importe quelle profondeur. Remplace une liste d'emplacements codés en dur au fil des
-        incidents constatés en prod (racine `$`, `$batch/$`, `$resources[]/$`) -- cette liste
-        s'étant déjà révélée incomplète deux fois (diagnostic non détecté, fallback texte brut
-        utilisé par chance), un parcours générique couvre aussi tout emplacement futur non prévu.
+        """Generic recursive walk of the JSON object looking for any `$diagnoses` key, at any
+        depth. Replaces a hardcoded list of locations (root `$`, `$batch/$`, `$resources[]/$`)
+        that twice turned out incomplete (undetected diagnosis, raw-text fallback used by luck)
+        -- a generic walk also covers any future, unforeseen location.
         """
         found = []
         if isinstance(node, dict):
@@ -102,11 +99,11 @@ class SDataClient:
 
     @classmethod
     def _describe_error_body(cls, response):
-        """Résumé exploitable d'une erreur Sage : un simple `response.text[:500]` coupe souvent
-        avant le `$diagnoses`/`$messages` qui explique réellement le refus (constaté en prod sur un
-        `$batch` dont la session et plusieurs lignes avaient réussi (`$httpStatus` 201) avant que le
-        texte ne soit tronqué pile avant l'opération en échec). On cherche spécifiquement les
-        diagnostics plutôt que de tronquer aveuglément.
+        """Actionable summary of a Sage error: a plain `response.text[:500]` often gets cut before
+        the `$diagnoses`/`$messages` that actually explains the rejection (observed in production
+        on a `$batch` whose session and several lines had succeeded (`$httpStatus` 201) before the
+        text got truncated right before the failed operation). We specifically look for
+        diagnostics instead of blindly truncating.
         """
         try:
             data = json.loads(response.text)
@@ -114,9 +111,9 @@ class SDataClient:
             return response.text[:2000]
 
         diagnoses = cls._sage_collect_diagnoses(data)
-        # Une ressource en échec dans un `$batch` peut n'avoir aucun `$diagnoses` du tout, juste un
-        # `$httpStatus` >= 400 -- dans ce cas, inclure la ressource elle-même (déjà couvert par le
-        # diagnostic nested sinon) pour ne pas revenir aveuglément au texte brut tronqué.
+        # A failed resource in a `$batch` can have no `$diagnoses` at all, just an `$httpStatus`
+        # >= 400 -- in that case, include the resource itself (otherwise already covered by the
+        # nested diagnosis) rather than blindly falling back to the truncated raw text.
         if isinstance(data, dict):
             for resource in data.get('$resources') or []:
                 if not isinstance(resource, dict) or (resource.get('$httpStatus') or 0) < 400:
@@ -130,15 +127,14 @@ class SDataClient:
         return json.dumps(diagnoses, ensure_ascii=False)[:2000]
 
     def _send(self, method, url, json=None):
-        """Boucle d'envoi partagée par `_request` (première page / tout appel simple) et par la
-        pagination de `get_all_pages` (pages suivantes) -- pour que les deux aient exactement la
-        même gestion d'erreur/retry au lieu que la pagination réimplique sa propre version
-        divergente (constaté : elle masquait silencieusement une vraie erreur HTTP sous un
-        avertissement trompeur de "limite de pages atteinte").
+        """Send loop shared by `_request` (first page / any simple call) and by `get_all_pages`'s
+        pagination (subsequent pages) -- so both get the exact same error/retry handling instead
+        of pagination reimplementing its own diverging version (observed: it silently masked a
+        real HTTP error under a misleading "page limit reached" warning).
 
-        Retry uniquement sur `GET` (idempotent) : `POST`/`EXEC`/`PUT` (création de tiers, import
-        d'écritures) ne le sont pas -- une réponse perdue après un traitement déjà effectué côté
-        Sage ne doit pas être retentée automatiquement, au risque de créer un doublon.
+        Retry only on `GET` (idempotent): `POST`/`EXEC`/`PUT` (creating a third party, importing
+        journal entries) are not -- a response lost after Sage already processed it must not be
+        retried automatically, at the risk of creating a duplicate.
         """
         attempt = 0
         while True:
@@ -182,9 +178,9 @@ class SDataClient:
         if resource_id is not None:
             url = "%s('%s')" % (url, resource_id)
         if params:
-            # requests/urlencode encodent l'espace en "+" par défaut -- Sage ne le décode pas (son
-            # parseur de filtre `where=` le prend au pied de la lettre, cf. erreur 400 observée sur
-            # le bac à sable), il faut du "%20" (quote_via=quote).
+            # requests/urlencode encode spaces as "+" by default -- Sage doesn't decode that (its
+            # `where=` filter parser takes it literally, causing a 400 error observed in the
+            # sandbox), it needs "%20" (quote_via=quote).
             url = "%s?%s" % (url, urlencode(params, quote_via=quote))
         return self._send(method, url, json=json)
 
@@ -204,10 +200,10 @@ class SDataClient:
         next_url = data.get('$nextUrl') if isinstance(data, dict) else None
         pages = 1
         while next_url and pages < max_pages:
-            # Passe par `_send` (même retry/gestion d'erreur que la première page) au lieu d'un
-            # appel direct à `self.session.request` -- une erreur HTTP sur une page suivante lève
-            # maintenant `SageConnectorError` comme la première page, au lieu d'être masquée sous
-            # un avertissement générique de "limite de pages atteinte".
+            # Goes through `_send` (same retry/error handling as the first page) instead of a
+            # direct call to `self.session.request` -- an HTTP error on a later page now raises
+            # `SageConnectorError` just like the first page, instead of being masked under a
+            # generic "page limit reached" warning.
             response = self._send('GET', next_url)
             data = response.json() if response.content else {}
             resources.extend(data.get('$resources', []))
