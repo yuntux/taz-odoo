@@ -11,6 +11,7 @@ class ResCompany(models.Model):
     sage_api_token = fields.Char(
         string="Sage - Bearer token",
         help="May change on Sage's side (token rotation).",
+        groups='base.group_system',
     )
     sage_etablissement_code = fields.Char(
         string="Sage - Establishment code",

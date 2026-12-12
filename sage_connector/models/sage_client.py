@@ -42,6 +42,13 @@ class SDataClient:
     def __init__(self, env, company=None):
         self.env = env
         company = company or env.company
+        # `sudo()`: `sage_api_token` is restricted to `base.group_system` (cf. `res_company.py`)
+        # so it's never exposed through a regular read -- but this client is instantiated while
+        # acting as whichever user is validating an invoice or searching for a partner, who is
+        # legitimately allowed to trigger the connector without being a system administrator
+        # themselves. Reading the three fields via `sudo()` here is the intended bypass for that
+        # internal, legitimate use.
+        company = company.sudo()
         self.base_url = company.sage_api_endpoint
         self.token = company.sage_api_token
         self.etablissement_code = company.sage_etablissement_code

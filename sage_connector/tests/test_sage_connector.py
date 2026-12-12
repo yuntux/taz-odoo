@@ -495,15 +495,30 @@ class TestSageConnector(TransactionCase):
             numeros_piece = {op['numeroPiece'] for op in operations if 'numeroPiece' in op}
             return rejected_result if str(move1.id) in numeros_piece else sent_result
 
+        # Deliberately not `self.assertRaises(...)`: Odoo's `TransactionCase` overrides it to
+        # wrap the block in a savepoint that gets rolled back once the expected exception is
+        # caught (so a test asserting "this raises" doesn't leave stray side effects) -- but that
+        # would also roll back move2's legitimate, already-accepted send, which a real run
+        # survives precisely because `_sage_send_one` commits it right away (a plain `except`
+        # below has no such savepoint, matching how the exception actually reaches a real
+        # caller).
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
             mocked_client_cls.return_value.batch.side_effect = fake_batch
-            self.env['account.move']._sage_process_pending_batch()
+            try:
+                self.env['account.move']._sage_process_pending_batch()
+                self.fail("expected a SageConnectorError")
+            except SageConnectorError:
+                pass
         move1.invalidate_recordset()
         move2.invalidate_recordset()
         self.assertEqual(move1.sage_sync_status, 'to_send')
         self.assertEqual(move2.sage_sync_status, 'sent')
 
-    def test_process_pending_batch_keeps_rejected_piece_as_to_send(self):
+    def test_process_pending_batch_raises_on_rejected_piece(self):
+        # A rejection (duplicate numeroPiece, unbalanced piece...) used to only log a warning
+        # and leave the piece `to_send` forever, indistinguishable from one simply not attempted
+        # yet, with nobody ever alerted (cf. SPEC.md §0.2 point 5). It must now raise, so the
+        # nightly cron fails and triggers the alert email -- same as a technical/network error.
         move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         fake_result = {
             '$resources': [
@@ -515,9 +530,127 @@ class TestSageConnector(TransactionCase):
         }
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
             mocked_client_cls.return_value.batch.return_value = fake_result
-            self.env['account.move']._sage_process_pending_batch()
+            with self.assertRaises(SageConnectorError):
+                self.env['account.move']._sage_process_pending_batch()
         move.invalidate_recordset()
         self.assertEqual(move.sage_sync_status, 'to_send')
+
+    def test_apply_batch_result_replays_real_sandbox_responses(self):
+        # Exact payloads captured from a live `test6.py` session against the real Sage sandbox
+        # (2026-12-10/11) -- locks in that every one of these concrete cases is correctly
+        # classified by `$messages` alone. The `result` field is included as captured (and
+        # deliberately ignored by the implementation): SPEC.md §6.3.4's own official example
+        # shows `result: 0` on a batch where one piece out of four is actually rejected, so it
+        # cannot be used as a per-piece success signal (cf. SPEC.md §9.1).
+        rejected_non_ventilable = {'$resources': [{
+            '$httpStatus': 200, '$httpMethod': 'EXEC', 'result': 1, '$messages': [
+                'Importation de la session "20261210164034"',
+                "Erreur d'importation : lignes 1-:4",
+                'Le compte "445713" n\'est pas ventilable.',
+                'Traitement terminé.',
+            ],
+        }]}
+        rejected_missing_vat_line = {'$resources': [{
+            '$httpStatus': 200, '$httpMethod': 'EXEC', 'result': 1, '$messages': [
+                'Importation de la session "20261210192108"',
+                "Erreur d'importation : lignes 1-:4",
+                "Il n'existe aucune écriture sur le compte de TVA 445412 dans la pièce "
+                "TSM-2026-11-VT-00003 correspondante au profil CETN affecté à l'écriture 1070336 "
+                "sur le compte 706000 (Référence : 26/11/FAC0001, Montant : 10 000,00 EUR EUR, "
+                "Date : 08/11/2026).",
+                'Traitement terminé.',
+            ],
+        }]}
+        rejected_duplicate_reference = {'$resources': [{
+            '$httpStatus': 200, '$httpMethod': 'EXEC', 'result': 1, '$messages': [
+                'Importation de la session "20261211201024"',
+                "Erreur d'importation : lignes 1-:4",
+                'La référence pièce de la pièce TSM-2026-11-VT-00006 Prestation de conseil\n'
+                'N° de fournisseur: ZFR1-0000108498\n(FI-AG-002) Architectur existe déjà.',
+                'Traitement terminé.',
+            ],
+        }]}
+        accepted = {'$resources': [{
+            '$httpStatus': 200, '$httpMethod': 'EXEC', 'result': 0, '$messages': [
+                'Importation de la session "20261210194518"',
+                'Enregistrement pièce n° TSM-2026-11-VT-00005',
+                'Traitement terminé.',
+            ],
+        }]}
+
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        for fake_result in (rejected_non_ventilable, rejected_missing_vat_line, rejected_duplicate_reference):
+            with self.assertRaises(SageConnectorError):
+                move._sage_apply_batch_result(fake_result)
+            self.assertEqual(move.sage_sync_status, 'to_send')
+
+        move._sage_apply_batch_result(accepted)
+        self.assertEqual(move.sage_sync_status, 'sent')
+
+    def test_action_post_swallows_rejected_piece_and_leaves_to_send(self):
+        # Same rejection as above, but through action_post: a real-time validation must never
+        # be blocked by it, unlike the nightly cron.
+        move = self._create_move(date(2027, 1, 15), with_lines=True)
+        fake_result = {
+            '$resources': [
+                {'$httpMethod': 'EXEC', '$messages': [
+                    "Erreur d'importation : lignes 1-:1",
+                    "Le solde de la pièce %s doit être nul." % move.name,
+                ]},
+            ],
+        }
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.return_value = fake_result
+            move.action_post()  # must not raise
+        self.assertEqual(move.sage_sync_status, 'to_send')
+
+    def test_process_pending_batch_covers_every_configured_company(self):
+        # The nightly cron used to only ever look at `self.env.company` (the cron user's own
+        # default company) -- silently skipping every other company that has its own Sage
+        # credentials configured, with nothing to signal it. It must now loop over every company
+        # that has `sage_api_endpoint` set, not just one.
+        company2 = self.env['res.company'].create({'name': 'Deuxième Société Sage Test'})
+        self.env.user.write({'company_ids': [(4, company2.id)]})
+        company2.write({
+            'sage_api_endpoint': 'https://sage2.example.com',
+            'sage_api_token': 'fake-token-2',
+            'sage_etablissement_code': 'ETS2',
+        })
+        journal2 = self.env['account.journal'].create({
+            'name': 'Journal Société 2', 'code': 'GEN2', 'type': 'general', 'company_id': company2.id,
+            'sage_sync_date_start': date(2026, 12, 31), 'sage_journal_code': 'VTE',
+        })
+        receivable2 = self.env['account.account'].create({
+            'code': 'SAGE41102', 'name': 'Clients (test société 2)',
+            'account_type': 'asset_receivable', 'company_ids': [(6, 0, [company2.id])],
+        })
+        income2 = self.env['account.account'].create({
+            'code': 'SAGE70602', 'name': 'Prestations (test société 2)',
+            'account_type': 'income', 'company_ids': [(6, 0, [company2.id])],
+        })
+        move2 = self.env['account.move'].with_company(company2).create({
+            'move_type': 'entry', 'journal_id': journal2.id, 'partner_id': self.partner.id,
+            'date': date(2027, 1, 15),
+            'line_ids': [
+                (0, 0, {'account_id': receivable2.id, 'name': 'Ligne tiers', 'debit': 50.0, 'credit': 0.0}),
+                (0, 0, {'account_id': income2.id, 'name': 'Ligne produit', 'debit': 0.0, 'credit': 50.0}),
+            ],
+        })
+        move2.action_post()  # real send attempted against a fake endpoint, stays to_send
+        self.assertEqual(move2.sage_sync_status, 'to_send')
+
+        move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+
+        accepted_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': ["Enregistrement pièce n° TSM-2026-11-VT-00005"]}],
+        }
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.return_value = accepted_result
+            self.env['account.move']._sage_process_pending_batch()
+        move1.invalidate_recordset()
+        move2.invalidate_recordset()
+        self.assertEqual(move1.sage_sync_status, 'sent', "La société par défaut doit être traitée")
+        self.assertEqual(move2.sage_sync_status, 'sent', "La deuxième société configurée doit aussi être traitée")
 
     def test_process_pending_batch_raises_on_api_errors(self):
         # Unlike `action_post`, the nightly catch-up cron must let errors raise: that's what
@@ -545,8 +678,11 @@ class TestSageConnector(TransactionCase):
         # `numeroPiece` it carries rather than assuming the order of calls.
         move1 = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
         move2 = self._create_move(date(2027, 1, 16), with_lines=True, post=True)
+        accepted_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': ["Enregistrement pièce n° TSM-2026-11-VT-00005"]}],
+        }
         with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
-            mocked_client_cls.return_value.batch.return_value = {'$resources': []}
+            mocked_client_cls.return_value.batch.return_value = accepted_result
             self.env['account.move']._sage_process_pending_batch()
         self.assertEqual(
             mocked_client_cls.return_value.batch.call_count, 2,
@@ -1021,3 +1157,35 @@ class TestSageConnector(TransactionCase):
         self.assertIn("-d '{\"a\": 1}'", command)
         self.assertNotIn('SUPER-SECRET-TOKEN', command)
         self.assertIn('SAGE_API_TOKEN', command)
+
+    def test_sage_api_token_not_readable_by_non_system_user(self):
+        # The token has no business being exposed to a regular accounting user -- only an
+        # Administrator (base.group_system) can read or write it (cf. res_company.py).
+        self.company.write({
+            'sage_api_endpoint': 'https://sage.example.com',
+            'sage_api_token': 'SUPER-SECRET-TOKEN',
+            'sage_etablissement_code': 'ETS1',
+        })
+        accountant = self.env['res.users'].create({
+            'name': 'Comptable Non Admin', 'login': 'accountant_sage_test',
+            'groups_id': [(6, 0, [self.env.ref('account.group_account_user').id])],
+        })
+        with self.assertRaises(Exception):
+            self.company.with_user(accountant).read(['sage_api_token'])
+
+    def test_sage_client_still_works_for_non_system_user_via_sudo(self):
+        # The field-level restriction above must not break the connector's own, legitimate
+        # internal use: an ordinary accounting user (not a system Administrator) still needs to
+        # be able to trigger a real-time send or a partner search, which both go through
+        # `SDataClient(self.env)` under that user's own (restricted) environment.
+        self.company.write({
+            'sage_api_endpoint': 'https://sage.example.com',
+            'sage_api_token': 'SUPER-SECRET-TOKEN',
+            'sage_etablissement_code': 'ETS1',
+        })
+        accountant = self.env['res.users'].create({
+            'name': 'Comptable Non Admin', 'login': 'accountant_sage_test_2',
+            'groups_id': [(6, 0, [self.env.ref('account.group_account_user').id])],
+        })
+        client = SDataClient(self.env(user=accountant))
+        self.assertEqual(client.token, 'SUPER-SECRET-TOKEN')

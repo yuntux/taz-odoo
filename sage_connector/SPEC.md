@@ -50,13 +50,23 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
 5. Ajouter un état `error` visible dans `sage_sync_status` ? → §6.1 — renforcé par le test §9.1 du
    2026-12-11 : une pièce rejetée en doublon par Sage n'est aujourd'hui pas détectable nommément
    (le message cite le numéro Sage, pas le `numeroPiece` envoyé) et reste `to_send`, retentée à
-   l'infini sans jamais alerter personne. **Atténué le 2026-12-11** à deux niveaux : `tracking=True`
-   sur le champ (chatter, consultation manuelle) ; et surtout la séparation `action_post`/cron
-   nocturne (§6.2.1 point 3) — le cron de rattrapage laisse désormais remonter les exceptions, ce
-   qui fait échouer le job et déclenche l'alerte mail déjà en place sur échec de cron. Une pièce
-   qui échoue systématiquement (ex. doublon non détectable nommément) génère donc une alerte
-   active chaque nuit tant qu'elle reste `to_send` — pas encore un état `error` dédié, mais une
-   vraie alerte, pas seulement une trace consultable.
+   l'infini sans jamais alerter personne. **Corrigé le 2026-12-12** (le mitigation du 2026-12-11
+   décrite ci-dessous ne couvrait en réalité que les erreurs techniques/réseau -- un rejet métier
+   accepté par `$batch` mais refusé par l'EXEC, ex. doublon/déséquilibre, ne levait toujours
+   aucune exception, seulement un `_logger.warning`, et ne déclenchait donc jamais l'alerte) :
+   `_sage_apply_batch_result` (`account_move.py`) lève désormais une `SageConnectorError` pour
+   **tout** résultat autre que le message de succès confirmé ("Enregistrement pièce n°..."),
+   toujours le seul signal fiable (cf. §9.1 -- le champ numérique `result` de la ressource EXEC a
+   été envisagé puis écarté comme signal, l'exemple officiel du §6.3.4 le montrant à `0` alors
+   qu'une pièce du lot est pourtant rejetée) -- pas seulement pour un échec de transport.
+   `_sage_process_pending_batch` encaisse chaque pièce
+   individuellement (une pièce en échec ne bloque plus les suivantes, cf. test dédié) puis relève
+   une exception agrégée une fois le lot terminé si au moins une a échoué -- ce qui fait échouer
+   le cron et déclenche l'alerte mail. `action_post` continue d'avaler la même exception (réel
+   temps, ne doit jamais bloquer la validation). Une pièce qui échoue systématiquement (ex.
+   doublon non détectable nommément) génère donc désormais une vraie alerte active chaque nuit
+   tant qu'elle reste `to_send` — pas encore un état `error` dédié, mais un signal qui remonte
+   réellement.
 6. ~~**Ligne(s) d'analytique**~~ **Implémenté le 2026-12-11** : une ligne d'écriture sur un compte
    de classe 6/7 (clarifié par l'utilisateur : **aucun rapport avec l'analytique Odoo**, c'est une
    valeur technique par défaut exigée par Sage, cf. §6.3.2) est désormais suivie d'une seconde
@@ -89,6 +99,41 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
    découvert en le faisant** : les utilisateurs réels de ce dossier ont `lang=fr_FR` — un test qui
    vérifie le contenu littéral d'un message `_()` doit donc attendre le texte **français** (celui
    que verra un vrai utilisateur), pas le texte source anglais brut.
+
+10. **Amélioration mineure non faite (2026-12-12)** : la détection de "tiers existe déjà" dans
+    `_sage_create_role` (`res_partner.py:254`) repose sur le texte libre `"existe déjà"` — même
+    famille de fragilité que le point 5 ci-dessus, mais sans risque d'échec silencieux : les deux
+    branches du `except` lèvent de toute façon une `UserError` propre, donc un changement de
+    formulation côté Sage ne ferait que faire perdre le message spécifique ("tiers non partagé,
+    contactez la compta") au profit du message générique ("échec, voir les logs"), jamais un
+    plantage invisible. Pas de `sdataCode` structurel confirmé pour ce diagnostic précis (les
+    seuls observés en direct, `ApplicationDiagnosis`/`TransactionDiagnosis`, sont génériques et
+    partagés par plusieurs types d'erreurs différentes) -- il faudrait un nouveau test en direct
+    contre le bac à sable pour vérifier si un code spécifique existe avant de pouvoir remplacer le
+    texte par un signal structurel. Laissé tel quel pour l'instant, faute d'enjeu suffisant.
+
+11. **Corrigé le 2026-12-12 : le cron de rattrapage ne couvrait qu'une seule société.**
+    `_sage_process_pending_batch` filtrait sur `self.env.company.id` (la société par défaut de
+    l'utilisateur root du cron) alors que les identifiants Sage (`sage_api_endpoint`/
+    `sage_api_token`/`sage_etablissement_code`) sont par société (`res.company`) — en multi-
+    société, toute société autre que celle de l'utilisateur root aurait vu son rattrapage
+    silencieusement jamais exécuté. Corrigé en bouclant sur
+    `self.env['res.company'].search([('sage_api_endpoint', '!=', False)])` et en faisant la
+    recherche des pièces en attente via `self.with_company(company)` → §6.2.1.
+
+12. **Corrigé le 2026-12-12 : le token Sage (`sage_api_token`) n'avait aucune restriction
+    d'accès au niveau champ.** Protégé uniquement par le widget `password="True"` dans la vue
+    (`res_config_settings_views.xml`), donc lisible en clair par n'importe quel utilisateur
+    interne ayant un accès en lecture sur `res.company` (large par défaut dans Odoo), via un
+    appel ORM/XML-RPC direct par exemple. Corrigé en ajoutant `groups='base.group_system'` sur
+    le champ (`res_company.py` et son pendant `related` dans `res_config_settings.py`) : seul un
+    administrateur système peut désormais le lire/écrire. **Effet de bord évité** : sans
+    précaution, ça aurait aussi cassé l'usage légitime du connecteur pour tout comptable qui
+    n'est pas administrateur système (`SDataClient.__init__` lisait le champ avec les droits de
+    l'utilisateur courant) — corrigé en lisant les trois champs de configuration via
+    `company.sudo()` dans `sage_client.py`, le connecteur devant fonctionner pour l'utilisateur
+    qui valide une facture quel que soit son niveau d'accès, indépendamment de qui peut
+    consulter la configuration.
 
 ### 0.3 Vérifications bac à sable avant mise en prod
 
@@ -1387,22 +1432,22 @@ succès/échec, soit en ajoutant un garde-fou côté Odoo (ex: vérifier qu'on n
 
 **✅ Vérifié par test en direct le 2026-12-11 (`test6.py`, même `numeroPiece` envoyé deux fois)** :
 Sage **rejette proprement** le doublon — pas de doublon silencieux côté comptabilité. Réponse
-(2ᵉ envoi) : `"$httpStatus": 200` au niveau `$batch`, mais `"result": 1` sur l'`EXEC` (contre `0`
-la première fois) et `$messages` contient `"Erreur d'importation : lignes 1-:4"` puis `"La
-référence pièce de la pièce TSM-2026-11-VT-00006 <libellé> existe déjà."` — le risque de doublon
-comptable réel est donc écarté.
+(2ᵉ envoi) : `"$httpStatus": 200` au niveau `$batch`, `"result": 1` sur l'`EXEC` (contre `0` la
+première fois) et `$messages` contient `"Erreur d'importation : lignes 1-:4"` puis `"La référence
+pièce de la pièce TSM-2026-11-VT-00006 <libellé> existe déjà."` — le risque de doublon comptable
+réel est donc écarté. **Attention** : ce `result` ne doit **pas** être utilisé comme signal de
+succès/échec par pièce — l'exemple officiel du §6.3.4 montre `"result": 0` sur un lot où une
+pièce sur quatre est pourtant rejetée (son solde non nul) ; `result` reflète apparemment si
+l'EXEC a tourné sans erreur fatale, pas le verdict métier par pièce (essayé comme signal le
+2026-12-12, abandonné dès que ce contre-exemple a été repéré dans ce même document).
 
-**⚠️ Mais cette erreur n'est pas détectable par le parsing actuel** (`_sage_apply_batch_result`,
-corrigé le 2026-12-11) : le message de rejet cite le numéro **généré par Sage**
-(`TSM-2026-11-VT-00006`), pas le `numeroPiece` qu'on a envoyé (`26/11/FAC0001`) — notre recherche
-d'erreur par `move.name` (seul moyen fiable de corrélation nommée, cf. §6.3.4) ne matchera donc
-**pas** cette pièce. Conséquence avec la logique actuelle : la pièce tombe dans le cas "décompte
-ambigu" (aucun message de succès, 1 pièce restante non rejetée par nom → `0 != 1`) → reste
-`to_send` → **retentée indéfiniment à chaque cycle, rejetée à chaque fois par Sage de la même
-façon, sans jamais remonter à un humain**. Pas de risque comptable (Sage protège), mais du bruit
-inutile et un blocage invisible qu'il faudrait détecter autrement (ex. reconnaître ce message
-d'erreur spécifique même sans corrélation par nom, ou — cf. TODO §0.2 point 5 — un état `error`
-visible après N échecs consécutifs plutôt qu'un retry silencieux indéfini).
+**✅ Corrigé le 2026-12-12** : `_sage_apply_batch_result` lève désormais une `SageConnectorError`
+dès que le message de succès confirmé ("Enregistrement pièce n°...") est absent de `$messages` --
+un `numeroPiece` en doublon (ce cas précis) lève donc maintenant cette exception, qui fait
+échouer le cron de rattrapage et déclenche l'alerte mail (cf. §6.2.1 point 3 / §0.2 point 5), au
+lieu de rester silencieusement `to_send` et d'être retentée indéfiniment. Pas de risque comptable
+dans les deux cas (Sage protège), mais la pièce bloquée est désormais signalée à un humain plutôt
+que de générer du bruit invisible.
 
 ### 9.2 Rejet d'une écriture déséquilibrée sans `CompteEquilibre`
 

@@ -13,6 +13,7 @@ from .sage_client import (
     SAGE_ENTITY_JOURNAL_IMPORT_EXECUTE,
     SAGE_ENTITY_JOURNAL_IMPORT_SESSION,
     SDataClient,
+    SageConnectorError,
 )
 
 _logger = logging.getLogger(__name__)
@@ -354,14 +355,23 @@ class AccountMove(models.Model):
 
     @api.model
     def _sage_process_pending_batch(self):
-        """Nightly catch-up cron: picks up every piece still `to_send` for the current company
-        (not just the ones validated today -- covers any piece whose real-time send, in
-        `action_post`, previously failed). Unlike `action_post`, errors from `_sage_send_one` are
-        **not** caught here: letting them raise makes this cron job fail, which is exactly what
-        should trigger the generic cron-failure alert email already in place, instead of a
-        problem staying silently logged forever. The trade-off: a piece that fails here stops
-        this pass before the remaining pending pieces are attempted -- they'll be retried on the
-        next run.
+        """Nightly catch-up cron: picks up every piece still `to_send` (not just the ones
+        validated today -- covers any piece whose real-time send, in `action_post`, previously
+        failed), for **every** company that has its own Sage credentials configured
+        (`res.company.sage_api_endpoint`) -- not just the cron's own default company. The Sage
+        settings are per-company by design (`res.company.sage_api_endpoint`/`sage_api_token`/
+        `sage_etablissement_code`), so a catch-up that only ever looked at `self.env.company`
+        would silently leave every other configured company's backlog unprocessed forever, with
+        nothing to signal it.
+
+        Every pending piece is attempted even if an earlier one in this run failed: a single
+        broken or rejected piece must not starve every sibling of its own attempt (cf.
+        `_sage_apply_batch_result`, which now raises `SageConnectorError` -- not just logs a
+        warning -- for a rejected piece too, not only for a technical/network error). But if
+        anything failed, the accumulated errors are raised together once every company has been
+        processed: that failure (unlike in `action_post`) is deliberately left to propagate,
+        which fails this cron job and triggers the generic cron-failure alert email already in
+        place, instead of a problem staying silently logged forever.
 
         `to_update` is deliberately excluded: no API method exists to update a journal entry
         already imported, and the very structure of the Sage database (TPIECE/TECRITURE only
@@ -370,11 +380,27 @@ class AccountMove(models.Model):
         piece goes through a reversing entry (a new piece), not through this mechanism -- stays
         visible as `to_update` to flag that a human must do that reversal.
         """
-        moves = self.search([
-            ('sage_sync_status', '=', 'to_send'), ('company_id', '=', self.env.company.id),
-        ])
-        for move in moves:
-            move._sage_send_one()
+        companies = self.env['res.company'].search([('sage_api_endpoint', '!=', False)])
+        errors = []
+        for company in companies:
+            moves = self.with_company(company).search([
+                ('sage_sync_status', '=', 'to_send'), ('company_id', '=', company.id),
+            ])
+            for move in moves:
+                try:
+                    move._sage_send_one()
+                except Exception as exc:
+                    _logger.warning(
+                        "Sage connector: piece %s (company %s) failed in the nightly catch-up "
+                        "send: %s", move.name, company.display_name, exc,
+                    )
+                    errors.append("%s/%s: %s" % (company.display_name, move.name, exc))
+        if errors:
+            raise SageConnectorError(
+                "%d piece(s) failed during the nightly Sage catch-up send: %s" % (
+                    len(errors), "; ".join(errors),
+                )
+            )
 
     def _sage_send_one(self):
         """Sends a single piece in its own `$batch` -- no more session shared across several
@@ -438,14 +464,25 @@ class AccountMove(models.Model):
 
     def _sage_apply_batch_result(self, result):
         """Reads the result: an `$httpStatus` 200 on the execution doesn't guarantee the piece
-        was accepted -- an explicit signal is needed before marking it `sent`.
+        was accepted -- an explicit signal is needed before marking it `sent`. The only reliable
+        signal is the free-text message "Enregistrement pièce n° X" in `$messages` -- NOT the
+        EXEC resource's numeric `result` field: the official wiki1000 example itself (cf.
+        SPEC.md §6.3.4) shows `"result": 0` on a batch where one piece out of four was actually
+        rejected ("Le solde de la pièce ... doit être nul"), so `result` reflects whether the
+        EXEC call ran to completion, not whether any given piece was accepted -- it was tried as
+        a primary signal and reverted once this counter-example was found.
 
         A single `$batch` per piece now: the response never concerns more than one piece, so
-        there's no need to correlate several pieces within the same `$messages` anymore. The
-        message "Enregistrement pièce n° X" does **not** cite the `numeroPiece` sent -- on this
-        Sage dossier, X is a number generated by Sage (establishment+period+journal+sequence),
-        unrelated to `self.name` (confirmed in the sandbox) -- but since there is only one piece
-        per call, its mere presence is enough to conclude success, no need to correlate by name.
+        there's no need to correlate several pieces within the same `$messages` anymore.
+
+        Anything other than the confirmed success message -- a rejection, or a response that
+        doesn't match the expected shape at all -- used to only log a warning here and leave the
+        piece `to_send`, indistinguishable from a piece that simply hasn't been attempted yet,
+        retried forever with nobody ever told (cf. SPEC.md §0.2 point 5). It now **raises**
+        instead: the caller decides what to do with that, same as any other failure from
+        `_sage_send_one` -- `action_post` still swallows it (a real-time validation must never
+        block on this), but `_sage_process_pending_batch` lets it surface as a cron failure (and
+        its alert email), which is the only thing that actually gets a human to look.
         """
         self.ensure_one()
         resources = result.get('$resources', []) if isinstance(result, dict) else []
@@ -454,10 +491,10 @@ class AccountMove(models.Model):
 
         if any(_SAGE_SUCCESS_MESSAGE_RE.search(message) for message in messages):
             self.sage_sync_status = 'sent'
-        else:
-            # Rejected (e.g. duplicate `numeroPiece`, unbalanced -- confirmed by a live test) or
-            # absent from the response for another reason: stays `to_send` in every case,
-            # retried on the next pass (next validation or catch-up cron).
-            _logger.warning(
-                "Sage connector: piece %s rejected or undetermined: %s", self.name, "; ".join(messages),
-            )
+            return
+
+        diagnoses = SDataClient._sage_collect_diagnoses(result)
+        detail = "; ".join(messages) or (str(diagnoses) if diagnoses else "empty/unexpected response")
+        raise SageConnectorError(
+            "Sage rejected piece %s, or its acceptance could not be confirmed: %s" % (self.name, detail)
+        )
