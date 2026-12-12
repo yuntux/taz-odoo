@@ -1540,3 +1540,66 @@ restées `to_send`) — rien à activer manuellement, juste à surveiller les pr
 
 Il reste aussi les vérifications manuelles sur le bac à sable listées au §9 (doublon de pièce,
 atomicité du batch, etc.) à faire une fois, indépendamment du paramétrage ci-dessus.
+
+## 11. Pistes pour génériciser le module (2026-12-12)
+
+Cette section liste, sans les corriger, tout ce qui rattache aujourd'hui ce module à **ce**
+dossier précis (Tasmane/TSMN) plutôt qu'à Sage FRP 1000 en général — à traiter si le module doit
+un jour être réutilisé sur un autre dossier Sage, packagé en OCA, ou rendu configurable depuis
+l'UI plutôt que depuis le code.
+
+### 11.1 Dépendances du manifest à examiner
+
+- **`taz-common`** : uniquement pour pouvoir hériter les vues formulaire "maison" du tiers
+  (`taz-common.company_form`, `taz-common.contact_form`, ancrage sur le champ
+  `external_auxiliary_code`) et y insérer les champs/boutons Sage au bon endroit
+  (`views/res_partner_views.xml`). Sur un dossier qui n'a pas `taz-common`, ces `inherit_id`
+  échoueraient à l'installation. À génériciser : prévoir un ancrage alternatif sur les vues
+  standard Odoo (`base.view_partner_form`) quand `taz-common` n'est pas installé, ou faire de
+  cette dépendance un module de pont séparé (`sage_connector_taz_common`).
+- **`project_accounting`** : uniquement pour réutiliser son mécanisme de "tiers protégé"
+  (`PROTECTED_FIELD_LIST`, import Python direct dans `models/res_partner.py`) afin que
+  `sage_client_code`/`sage_vendor_code` héritent de la même règle que les autres champs
+  comptables du tiers. Sans ce module, cet import échoue au chargement. À génériciser : rendre
+  cette intégration optionnelle (ex. `try/except ImportError`, ou un module de pont séparé), le
+  blocage de protection n'étant pas un besoin intrinsèque du connecteur Sage.
+
+### 11.2 Mappings et constantes propres à ce dossier Sage, codés en dur
+
+- **`SAGE_DOCUMENT_TYPE_BY_MOVE_TYPE`** (`account_move.py`) : codes `typePiece` (`FC`/`VA`/`FF`/
+  `AF`/`OD`) tels que configurés dans la liste déroulante de ce dossier — non garantis valables
+  sur un autre dossier Sage. À génériciser : champ de configuration par type de pièce Odoo
+  (ex. sur `account.journal` ou un nouveau modèle de mapping), plutôt qu'une constante Python.
+- **`SAGE_INTRAGROUP_DOCUMENT_TYPE_BY_MOVE_TYPE`** (`FCI`/`FFI`) et la détection intragroupe
+  elle-même (`_sage_is_intragroup_partner`, basée sur `res.company.partner_id`) : spécifiques à
+  la structure multi-société de ce dossier. Un dossier sans société du groupe facturée en
+  interne n'a pas besoin de cette notion du tout.
+- **`SAGE_LIBELLE_MAX_LENGTH = 128`** : limite trouvée par dichotomie sur ce bac à sable,
+  jamais confirmée dans une documentation Sage officielle — pourrait différer sur une autre
+  version/dossier FRP 1000. À génériciser : champ de configuration sur `res.company`, avec `128`
+  comme valeur par défaut.
+- **`_sage_default_code`** (`res_partner.py`, préfixe `"411"`/`"401"` + nom normalisé) :
+  convention de code tiers choisie pour ce dossier, pas une règle Sage. À génériciser : rendre
+  les préfixes configurables, ou le format de code entièrement personnalisable (template).
+- **`$shareLevel: 1`** à la création d'un tiers (`res_partner.py`) : partage au niveau "activité",
+  confirmé par test en direct sur ce dossier — un autre dossier pourrait avoir besoin d'un autre
+  niveau par défaut. À génériciser : champ de configuration.
+- **`SAGE_ANALYTIC_ACCOUNT_CLASS_PREFIXES = ('6', '7')`** et l'obligation même d'une ligne
+  analytique `"A"` sur ces classes : exigence confirmée sur ce dossier précis — un autre dossier
+  Sage pourrait ne pas avoir cette contrainte du tout (axe/section analytique non utilisés), ou
+  l'avoir sur d'autres classes de compte.
+- **`_SAGE_SUCCESS_MESSAGE_RE`** (`"Enregistrement pièce n°"`) et **`"existe déjà"`**
+  (`res_partner.py`) : textes de réponse en français de ce serveur Sage précis — resteraient
+  valables sur n'importe quel dossier FRP 1000 répondant en français (c'est la langue du
+  produit, pas un choix de ce dossier), mais casseraient sur une variante localisée dans une
+  autre langue.
+- **`_sage_normalize_root`/`_sage_build_payload`** (accents retirés via `unidecode`, formats
+  d'adresse FR) : raisonnable pour un dossier français, mais pas générique à l'international.
+
+### 11.3 Ce qui est déjà générique (pour référence, ne pas confondre)
+
+Les entités SData (`gentiers/TTiers`, `cptimport/tsessionimport`, `cptimportmouvement/
+TProcessusPlanifImport/Executer`...), le protocole `$batch`, et tout ce qui vient de
+`res.company`/`account.journal`/`account.payment.method.line`/`account.tax` (déjà des champs de
+configuration, pas des constantes) sont propres au produit Sage FRP 1000 en général, pas à ce
+dossier — pas de travail de généricisation nécessaire sur ces points.
