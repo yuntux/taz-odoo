@@ -8,10 +8,12 @@
         <field name="arch" type="xml">
             <field name="vat" position="after">
                 <field name="sage_client_code"/>
+                <field name="sage_client_code_validated_date"/>
                 <button name="action_sage_resolve_client" type="object"
                         string="Search / create the client code" class="btn-link"
                         groups="account.group_account_user"/>
                 <field name="sage_vendor_code"/>
+                <field name="sage_vendor_code_validated_date"/>
                 <button name="action_sage_resolve_vendor" type="object"
                         string="Search / create the vendor code" class="btn-link"
                         groups="account.group_account_user"/>
@@ -26,10 +28,12 @@
         <field name="arch" type="xml">
             <field name="external_auxiliary_code" position="after">
                 <field name="sage_client_code"/>
+                <field name="sage_client_code_validated_date"/>
                 <button name="action_sage_resolve_client" type="object"
                         string="Search / create the client code" class="btn-link"
                         groups="account.group_account_user"/>
                 <field name="sage_vendor_code"/>
+                <field name="sage_vendor_code_validated_date"/>
                 <button name="action_sage_resolve_vendor" type="object"
                         string="Search / create the vendor code" class="btn-link"
                         groups="account.group_account_user"/>
@@ -49,10 +53,12 @@
                 <group>
                     <group string="IDs">
                         <field name="sage_client_code"/>
+                        <field name="sage_client_code_validated_date"/>
                         <button name="action_sage_resolve_client" type="object"
                                 string="Search / create the client code" class="btn-link"
                                 groups="account.group_account_user"/>
                         <field name="sage_vendor_code"/>
+                        <field name="sage_vendor_code_validated_date"/>
                         <button name="action_sage_resolve_vendor" type="object"
                                 string="Search / create the vendor code" class="btn-link"
                                 groups="account.group_account_user"/>

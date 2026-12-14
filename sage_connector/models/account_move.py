@@ -73,6 +73,12 @@ class AccountMove(models.Model):
         ('sent', 'Sent'),
         ('to_update', 'To update'),
     ], copy=False, readonly=True, tracking=True)
+    sage_session_caption = fields.Char(
+        string="Sage session", readonly=True, copy=False, tracking=True,
+        help="Caption of the `cptimport/TSessionImport` session used for the last send attempt "
+             "(cf. `_sage_send_one`) -- lets a session be found back on Sage's side, or in the "
+             "server logs, without having to reconstruct it from the piece's name and timestamp.",
+    )
 
     # ------------------------------------------------------------------
     # Scope
@@ -437,6 +443,15 @@ class AccountMove(models.Model):
         if not line_operations:
             return
 
+        # Recorded (and committed) before the actual `$batch` call: so the attempted session can
+        # still be found back (on Sage's side, or in the server logs) even if the send itself
+        # fails or is rejected right after -- a later rollback (e.g. the nightly cron's
+        # aggregated failure, cf. `_sage_process_pending_batch`) must not erase which session was
+        # attempted.
+        self.sage_session_caption = session_caption
+        if self._can_commit():
+            self.env.cr.commit()
+
         operations = [session_operation] + line_operations
         operations.append({
             '$': {'$transaction': ['commit']},
@@ -483,6 +498,11 @@ class AccountMove(models.Model):
         `_sage_send_one` -- `action_post` still swallows it (a real-time validation must never
         block on this), but `_sage_process_pending_batch` lets it surface as a cron failure (and
         its alert email), which is the only thing that actually gets a human to look.
+
+        Exception (cf. `_sage_partner_code_unconfirmed`, Q1 2027 transition, SPEC.md §0.2 point
+        13): a rejection is expected and left silent (no raise) while this piece's partner code
+        hasn't been confirmed by Sage yet -- Sage necessarily rejects a piece referencing a third
+        party it doesn't have, and that's foreseeable here, not an incident to alert on.
         """
         self.ensure_one()
         resources = result.get('$resources', []) if isinstance(result, dict) else []
@@ -493,8 +513,33 @@ class AccountMove(models.Model):
             self.sage_sync_status = 'sent'
             return
 
+        if self._sage_partner_code_unconfirmed():
+            _logger.info(
+                "Sage connector: piece %s rejected while its partner's Sage code is not yet "
+                "confirmed (expected during the Q1 2027 transition, cf. SPEC.md §0.2 point 13): "
+                "%s", self.name, "; ".join(messages),
+            )
+            return
+
         diagnoses = SDataClient._sage_collect_diagnoses(result)
         detail = "; ".join(messages) or (str(diagnoses) if diagnoses else "empty/unexpected response")
         raise SageConnectorError(
             "Sage rejected piece %s, or its acceptance could not be confirmed: %s" % (self.name, detail)
         )
+
+    def _sage_partner_code_unconfirmed(self):
+        """True when this piece's partner code (cf. `SAGE_PARTNER_CODE_FIELD_BY_MOVE_TYPE`) is
+        set but not yet confirmed by Sage (`res.partner.sage_*_code_validated_date` empty) --
+        the Q1 2027 transition guard used by `_sage_apply_batch_result` (cf. SPEC.md §0.2 point
+        13). `False` for a miscellaneous `entry` (no partner code field at all) or a piece
+        without a partner.
+        """
+        self.ensure_one()
+        field_name = SAGE_PARTNER_CODE_FIELD_BY_MOVE_TYPE.get(self.move_type)
+        if not field_name or not self.partner_id:
+            return False
+        code = self.partner_id[field_name]
+        if not code:
+            return False
+        date_field = self.partner_id._SAGE_CODE_VALIDATED_DATE_FIELD[field_name]
+        return not self.partner_id[date_field]

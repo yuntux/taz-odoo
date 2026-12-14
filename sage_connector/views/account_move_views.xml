@@ -8,6 +8,7 @@
         <field name="arch" type="xml">
             <xpath expr="//group[@name='accounting_info_group']" position="inside">
                 <field name="sage_sync_status" readonly="1"/>
+                <field name="sage_session_caption" readonly="1"/>
             </xpath>
         </field>
     </record>

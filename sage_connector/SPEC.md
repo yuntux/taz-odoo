@@ -135,6 +135,64 @@ Tout ce qui attend une réponse externe avant de pouvoir trancher ou implémente
     qui valide une facture quel que soit son niveau d'accès, indépendamment de qui peut
     consulter la configuration.
 
+13. **Transition T1 2027 : codes tiers envoyés avant leur création effective sur Sage.**
+    Problème posé par l'utilisateur le 2026-12-14 : sur cette période, on va enregistrer côté
+    Odoo des codes tiers (`sage_client_code`/`sage_vendor_code`) qui n'existent pas encore dans
+    Sage, le temps que Sage soit prêt à les recevoir. Trois conséquences :
+
+    - **✅ Fait le 2026-12-14** : ajout de `sage_client_code_validated_date`/
+      `sage_vendor_code_validated_date` (`res.partner`) — valorisé uniquement quand Sage a
+      réellement confirmé le code (`_sage_try_exact_criterion`, `_sage_resolve_role`, le mode
+      `choose` du wizard, et `_sage_create_role` si un jour réactivé), jamais quand le code n'est
+      qu'enregistré localement. `write()` sur `res.partner` vide automatiquement la date si le
+      champ code est réécrit sans elle dans le même appel, pour qu'elle ne puisse jamais décrire
+      un autre code que celui réellement présent sur la fiche. Les deux champs sont exposés en
+      lecture seule dans les trois vues tiers (à côté de chaque code), pour que l'utilisateur
+      voie si un code est confirmé ou seulement enregistré en attente. Le bouton "Search/create"
+      reste volontairement cliquable dans tous les cas (déjà le cas avant ce correctif, aucune
+      condition `invisible` ne le masquait) : rien n'empêche de relancer la résolution plus tard
+      pour confirmer un code enregistré localement.
+    - **✅ Fait le 2026-12-14** : désactivation temporaire de la création réelle côté Sage dans
+      le wizard (`sage_partner_resolve_wizard.py::action_validate`, mode `create`) : l'appel
+      `partner_id._sage_create_role(...)` est commenté (gardé intact, prêt pour la réactivation)
+      et remplacé par un simple `partner_id.write({field_name: self.new_code})` -- pas d'appel
+      API, pas de date de validation posée (cohérent avec le point précédent). Le texte de la vue
+      a été rendu générique ("register a code" au lieu de "create a new third party ... on
+      Sage") pour ne pas avoir à le changer à la réactivation. Point laissé en l'état, non
+      demandé explicitement : la contrainte SIRET/SIREN obligatoire avant validation
+      (`_sage_missing_required_fields`) reste active même en phase locale -- discutable puisque
+      aucun appel API n'a lieu dans l'immédiat, mais utile pour que la fiche soit déjà complète
+      le jour où la création réelle reprendra.
+    - **✅ Fait le 2026-12-14** : éviter de faire échouer le cron pour un rejet prévisible
+      pendant cette période (code tiers enregistré localement, pas encore créé côté Sage -- le
+      `$batch` est alors rejeté à coup sûr). `_sage_apply_batch_result` (`account_move.py`)
+      utilise directement la date de validation du point précédent comme garde-fou plutôt que
+      d'ajouter un nouvel état : via la nouvelle méthode `_sage_partner_code_unconfirmed`, si le
+      code tiers requis par la pièce (`SAGE_PARTNER_CODE_FIELD_BY_MOVE_TYPE`) est renseigné mais
+      que sa date de validation (`sage_client_code_validated_date`/
+      `sage_vendor_code_validated_date`) est vide, un rejet reste `to_send` **sans lever
+      d'exception** (simple `_logger.info`, pas même un warning) -- silencieux et attendu, pas
+      une alerte. Un rejet pour toute autre raison (code confirmé mais rejeté quand même, ou
+      pièce sans code requis -- écriture diverse) continue de lever `SageConnectorError` comme
+      avant et déclenche l'alerte normalement. Piste non retenue : distinguer plus finement
+      "statut d'envoi" et "résultat d'envoi" (jugé redondant avec le garde-fou ci-dessus, qui
+      couvre déjà le cas réel visé).
+
+    - **✅ Fait le 2026-12-14** : numéro de session Sage persisté. Nouveau champ
+      `sage_session_caption` (`account.move`) recevant le `Caption` de la session
+      `cptimport/TSessionImport` utilisée à la dernière tentative d'envoi (`_sage_send_one`) --
+      écrit et committé **avant** l'appel `$batch` lui-même (pas seulement en cas de succès), pour
+      que la session tentée reste retrouvable même si l'envoi échoue ou est rejeté ensuite (sinon
+      un rollback plus haut, ex. l'exception agrégée du cron nocturne, l'effacerait). Exposé en
+      lecture seule sur la fiche écriture, à côté de `sage_sync_status`.
+
+    - **✅ Fait le 2026-12-14 (demande explicite)** : `tracking=True` ajouté sur
+      `sage_client_code`/`sage_vendor_code`/`sage_client_code_validated_date`/
+      `sage_vendor_code_validated_date` (`res.partner`) et `sage_session_caption`
+      (`account.move`) -- chaque changement de valeur est désormais tracé dans le chatter de la
+      fiche tiers/écriture, comme c'était déjà le cas pour `sage_sync_status` depuis le
+      2026-12-11.
+
 ### 0.3 Vérifications bac à sable avant mise en prod
 
 → voir directement §9, qui est déjà une checklist dédiée (doublon de `numeroPiece`, rejet d'une
@@ -372,6 +430,7 @@ perdu : anciennement éclaté entre "Modèle" 5.1, "Faits générateurs" 6, "Map
 | Champ | Type | Valeurs |
 |---|---|---|
 | `sage_sync_status` | Selection | `to_send` (À envoyer), `sent` (Envoyé), `to_update` (À mettre à jour). Vide/`False` = jamais concerné (journal non coché, ou pas encore validé). **`tracking=True` ajouté le 2026-12-11** (demandé explicitement) : chaque changement de valeur est tracé dans le chatter de la pièce (`account.move` hérite déjà de `mail.thread` côté cœur Odoo, aucun ajout d'héritage nécessaire) — qui/quand/ancienne→nouvelle valeur, visible sans avoir à consulter les logs serveur. |
+| `sage_session_caption` | Char | **Ajouté le 2026-12-14.** `Caption` de la session `cptimport/TSessionImport` de la dernière tentative d'envoi (`_sage_send_one`) — écrit et committé avant l'appel `$batch` lui-même, pour rester retrouvable même si l'envoi échoue ou est rejeté ensuite. `tracking=True` (demandé explicitement), même logique que `sage_sync_status`. |
 
 Pas de valeur `error` dans la sélection : un envoi en échec **ne change pas** le statut (la pièce
 reste `to_send` et sera retentée au prochain déclencheur — prochaine validation d'une autre pièce
@@ -893,10 +952,15 @@ création des tiers" 8).
 |---|---|---|
 | `sage_client_code` | `Char(readonly=True)` | "Code tiers Sage client" — code du rôle `TClient` sur Sage. |
 | `sage_vendor_code` | `Char(readonly=True)` | "Code tiers Sage fournisseur" — code du rôle `TFournisseur` sur Sage. |
+| `sage_client_code_validated_date` / `sage_vendor_code_validated_date` | `Date(readonly=True)` | **Ajoutés le 2026-12-14** (transition T1 2027, §0.2 point 13) — valorisés uniquement quand Sage a réellement confirmé le code correspondant ; vidés automatiquement si le champ code est réécrit sans cette date dans le même appel (`write()`). |
 
 **`readonly=True` sur la définition du champ** (modèle), pas seulement un `readonly="1"` posé dans
 telle ou telle vue — garantit qu'**aucune vue formulaire**, actuelle ou future, ne pourra jamais le
 rendre éditable par erreur (vue qu'on oublierait de marquer readonly, vue tierce héritée, etc.).
+
+**`tracking=True` ajouté le 2026-12-14** (demandé explicitement) sur les quatre champs ci-dessus :
+chaque changement de valeur est tracé dans le chatter du tiers (`res.partner` hérite déjà de
+`mail.thread` côté cœur Odoo), même logique que `sage_sync_status` sur `account.move`.
 
 **Attention, ce que `readonly=True` ne garantit PAS** : c'est une consigne d'affichage pour les vues
 Odoo, pas une protection ORM — un `write()` direct par code serveur, un appel RPC, ou un import de

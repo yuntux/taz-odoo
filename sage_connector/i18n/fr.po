@@ -6,8 +6,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Odoo Server 18.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-11 22:25+0000\n"
-"PO-Revision-Date: 2026-12-11 22:25+0000\n"
+"POT-Creation-Date: 2026-12-14 19:18+0000\n"
+"PO-Revision-Date: 2026-12-14 19:18+0000\n"
 "Last-Translator: \n"
 "Language-Team: \n"
 "Language: fr\n"
@@ -88,16 +88,6 @@ msgstr "Annuler"
 
 #. module: sage_connector
 #. odoo-python
-#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
-msgid ""
-"Cannot create this third party on Sage: %(missing)s missing on its Odoo "
-"record. Complete the record before trying again."
-msgstr ""
-"Impossible de créer ce tiers sur Sage : %(missing)s manquant(s) sur sa fiche"
-" Odoo. Complétez la fiche avant de réessayer."
-
-#. module: sage_connector
-#. odoo-python
 #: code:addons/sage_connector/models/account_move_line.py:0
 msgid ""
 "Cannot delete a line of a piece already sent to Sage: %(names)s. The piece "
@@ -106,6 +96,30 @@ msgstr ""
 "Impossible de supprimer une ligne d'une pièce déjà envoyée à Sage : "
 "%(names)s. Il faut contre-passer la pièce plutôt que d'en modifier les "
 "lignes."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
+msgid ""
+"Cannot register this third party: %(missing)s missing on its Odoo record. "
+"Complete the record before trying again."
+msgstr ""
+"Impossible d'enregistrer ce tiers : %(missing)s manquant(s) sur sa fiche "
+"Odoo. Complétez la fiche avant de réessayer."
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_account_bank_statement_line__sage_session_caption
+#: model:ir.model.fields,help:sage_connector.field_account_move__sage_session_caption
+msgid ""
+"Caption of the `cptimport/TSessionImport` session used for the last send "
+"attempt (cf. `_sage_send_one`) -- lets a session be found back on Sage's "
+"side, or in the server logs, without having to reconstruct it from the "
+"piece's name and timestamp."
+msgstr ""
+"Libellé (Caption) de la session `cptimport/TSessionImport` utilisée lors de "
+"la dernière tentative d'envoi (cf. `_sage_send_one`) -- permet de retrouver "
+"une session côté Sage, ou dans les logs serveur, sans avoir à la "
+"reconstruire à partir du nom de la pièce et d'un horodatage."
 
 #. module: sage_connector
 #: model:ir.model.fields.selection,name:sage_connector.selection__sage_partner_resolve_wizard__mode__choose
@@ -193,8 +207,8 @@ msgstr "Ex: https://my-company.em.cloud-by-sage.fr"
 #. module: sage_connector
 #. odoo-python
 #: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
-msgid "Enter a code to create the third party."
-msgstr "Saisissez un code pour créer le tiers."
+msgid "Enter a code for this third party."
+msgstr "Saisissez un code pour ce tiers."
 
 #. module: sage_connector
 #: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__id
@@ -271,12 +285,8 @@ msgstr ""
 
 #. module: sage_connector
 #: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
-msgid ""
-"Missing field(s) on the third party's record before it can be created on "
-"Sage:"
-msgstr ""
-"Champ(s) manquant(s) sur la fiche du tiers avant de pouvoir le créer sur "
-"Sage :"
+msgid "Missing field(s) on the third party's record:"
+msgstr "Champ(s) manquant(s) sur la fiche du tiers :"
 
 #. module: sage_connector
 #: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__mode
@@ -303,6 +313,12 @@ msgstr ""
 "Aucun code Sage trouvé pour le tiers %(partner)s. Ouvrez sa fiche contact et"
 " utilisez le bouton « Rechercher / créer sur Sage » avant de valider cette "
 "pièce."
+
+#. module: sage_connector
+#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
+msgid "No third party found on Sage for this role -- register a code for it."
+msgstr ""
+"Aucun tiers trouvé sur Sage pour ce rôle -- enregistrez un code pour lui."
 
 #. module: sage_connector
 #. odoo-python
@@ -441,6 +457,12 @@ msgid "Sage Sync Status"
 msgstr ""
 
 #. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_client_code_validated_date
+#: model:ir.model.fields,field_description:sage_connector.field_res_users__sage_client_code_validated_date
+msgid "Sage client code confirmed on"
+msgstr "Code client Sage confirmé le"
+
+#. module: sage_connector
 #: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_client_code
 #: model:ir.model.fields,field_description:sage_connector.field_res_users__sage_client_code
 msgid "Sage client third-party code"
@@ -469,9 +491,21 @@ msgstr ""
 "avant de changer quoi que ce soit."
 
 #. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_account_bank_statement_line__sage_session_caption
+#: model:ir.model.fields,field_description:sage_connector.field_account_move__sage_session_caption
+msgid "Sage session"
+msgstr "Session Sage"
+
+#. module: sage_connector
 #: model:ir.model,name:sage_connector.model_sage_partner_resolve_wizard_candidate
 msgid "Sage third-party candidate found by the search cascade"
 msgstr "Candidat tiers Sage trouvé par la cascade de recherche"
+
+#. module: sage_connector
+#: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_vendor_code_validated_date
+#: model:ir.model.fields,field_description:sage_connector.field_res_users__sage_vendor_code_validated_date
+msgid "Sage vendor code confirmed on"
+msgstr "Code fournisseur Sage confirmé le"
 
 #. module: sage_connector
 #: model:ir.model.fields,field_description:sage_connector.field_res_partner__sage_vendor_code
@@ -494,6 +528,12 @@ msgid "Search / create the vendor code"
 msgstr "Rechercher / créer le code fournisseur"
 
 #. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_res_partner__sage_vendor_code_validated_date
+#: model:ir.model.fields,help:sage_connector.field_res_users__sage_vendor_code_validated_date
+msgid "See `sage_client_code_validated_date`."
+msgstr "Voir `sage_client_code_validated_date`."
+
+#. module: sage_connector
 #. odoo-python
 #: code:addons/sage_connector/wizards/sage_partner_resolve_wizard.py:0
 msgid "Select a third party from the list."
@@ -503,6 +543,24 @@ msgstr "Sélectionnez un tiers dans la liste."
 #: model:ir.model.fields.selection,name:sage_connector.selection__account_move__sage_sync_status__sent
 msgid "Sent"
 msgstr "Envoyé"
+
+#. module: sage_connector
+#: model:ir.model.fields,help:sage_connector.field_res_partner__sage_client_code_validated_date
+#: model:ir.model.fields,help:sage_connector.field_res_users__sage_client_code_validated_date
+msgid ""
+"Set only when Sage has actually confirmed this code (a search match, or a "
+"role creation once that path is re-enabled) -- left empty while the code was"
+" only recorded locally without Sage's confirmation (e.g. during the Q1 2027 "
+"transition, cf. SPEC.md), or written through any other path. Automatically "
+"cleared if the code field is ever written without this date set in the same "
+"call -- see `write()`."
+msgstr ""
+"Valorisé uniquement quand Sage a réellement confirmé ce code (une recherche "
+"concluante, ou une création de rôle une fois ce chemin réactivé) -- laissé "
+"vide tant que le code n'est qu'enregistré localement sans confirmation de "
+"Sage (ex. pendant la transition T1 2027, cf. SPEC.md), ou écrit par tout "
+"autre chemin. Automatiquement vidé si le champ code est de nouveau écrit "
+"sans cette date dans le même appel -- voir `write()`."
 
 #. module: sage_connector
 #: model:ir.model,name:sage_connector.model_account_tax
@@ -534,15 +592,6 @@ msgstr ""
 
 #. module: sage_connector
 #: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
-msgid ""
-"The Sage API returned nothing for this third party -- create a new third "
-"party with this code?"
-msgstr ""
-"L'API Sage n'a rien renvoyé pour ce tiers -- créer un nouveau tiers avec ce "
-"code ?"
-
-#. module: sage_connector
-#: model_terms:ir.ui.view,arch_db:sage_connector.view_sage_partner_resolve_wizard_form
 msgid "The Sage API returned several possible third parties -- pick one."
 msgstr "L'API Sage a renvoyé plusieurs tiers possibles -- choisissez-en un."
 
@@ -555,6 +604,18 @@ msgid ""
 msgstr ""
 "Ces pièces ont déjà été envoyées à Sage et ne peuvent plus être supprimées :"
 " %(names)s. Il faut les contre-passer plutôt que les supprimer."
+
+#. module: sage_connector
+#. odoo-python
+#: code:addons/sage_connector/models/account_move.py:0
+msgid ""
+"These pieces have already been sent to Sage and can no longer be reset to "
+"draft: %(names)s. A posted journal entry is immutable once sent -- use the "
+"Reverse action to correct it instead."
+msgstr ""
+"Ces pièces ont déjà été envoyées à Sage et ne peuvent plus être remises en "
+"brouillon : %(names)s. Une écriture comptabilisée devient immuable une fois "
+"envoyée -- utilisez l'action Extourner pour la corriger à la place."
 
 #. module: sage_connector
 #: model:ir.model.fields,field_description:sage_connector.field_sage_partner_resolve_wizard__candidate_ids

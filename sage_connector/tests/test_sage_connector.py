@@ -2,6 +2,7 @@ import json
 from datetime import date
 from unittest.mock import patch
 
+from odoo import fields
 from odoo.addons.project_accounting.models.res_partner import PROTECTED_FIELD_LIST
 from odoo.exceptions import UserError, ValidationError
 from odoo.tests.common import TransactionCase, tagged
@@ -587,6 +588,96 @@ class TestSageConnector(TransactionCase):
         move._sage_apply_batch_result(accepted)
         self.assertEqual(move.sage_sync_status, 'sent')
 
+    def _create_invoice_move(self, move_type, partner):
+        journal_type = 'sale' if move_type.startswith('out_') else 'purchase'
+        journal = self.env['account.journal'].search([
+            ('type', '=', journal_type), ('company_id', '=', self.company.id),
+        ], limit=1)
+        return self.env['account.move'].create({
+            'move_type': move_type, 'journal_id': journal.id,
+            'partner_id': partner.id, 'date': date(2027, 1, 15),
+        })
+
+    def test_apply_batch_result_silent_when_partner_code_unconfirmed(self):
+        # Q1 2027 transition (cf. SPEC.md §0.2 point 13): a rejection is expected and left
+        # silent (no exception at all, not even caught-and-logged) while the invoiced partner's
+        # Sage code was only recorded locally, not yet confirmed by Sage.
+        self.partner.write({'sage_client_code': '411TEST'})  # no validated date set
+        move = self._create_invoice_move('out_invoice', self.partner)
+        move.sage_sync_status = 'to_send'
+        rejected_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': [
+                "Erreur d'importation : lignes 1-:1",
+                "Le tiers 411TEST n'existe pas.",
+            ]}],
+        }
+        move._sage_apply_batch_result(rejected_result)  # must not raise
+        self.assertEqual(move.sage_sync_status, 'to_send')
+
+    def test_apply_batch_result_raises_when_partner_code_confirmed(self):
+        # Same rejection, but the partner's code has actually been confirmed by Sage: this is a
+        # genuine, unexpected rejection and must raise as usual.
+        self.partner.write({
+            'sage_client_code': '411TEST', 'sage_client_code_validated_date': date(2027, 1, 1),
+        })
+        move = self._create_invoice_move('out_invoice', self.partner)
+        move.sage_sync_status = 'to_send'
+        rejected_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': [
+                "Erreur d'importation : lignes 1-:1",
+                "Le solde de la pièce doit être nul.",
+            ]}],
+        }
+        with self.assertRaises(SageConnectorError):
+            move._sage_apply_batch_result(rejected_result)
+        self.assertEqual(move.sage_sync_status, 'to_send')
+
+    def test_apply_batch_result_raises_for_misc_entry_regardless_of_partner_code(self):
+        # The guard only applies to pieces that actually carry a required partner code
+        # (out/in invoice-like move types) -- a miscellaneous entry has none, so a rejection
+        # must still raise normally.
+        self.partner.write({'sage_client_code': '411TEST'})  # unconfirmed, but irrelevant here
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        rejected_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': [
+                "Erreur d'importation : lignes 1-:1",
+                "Le solde de la pièce doit être nul.",
+            ]}],
+        }
+        with self.assertRaises(SageConnectorError):
+            move._sage_apply_batch_result(rejected_result)
+
+    def test_process_pending_batch_does_not_raise_for_unconfirmed_partner_code(self):
+        # End-to-end through the nightly cron: this specific, foreseeable rejection must not
+        # make the cron job fail (no alert email for a known, transitional cause).
+        self.partner.write({
+            'sage_client_code': '411TEST',  # no validated date set
+            'external_auxiliary_code': 'EXT-TEST',  # required by project_accounting to post
+        })
+        move = self._create_invoice_move('out_invoice', self.partner)
+        move.line_ids = [
+            (0, 0, {
+                'account_id': self.receivable_account.id, 'name': 'Ligne tiers',
+                'partner_id': self.partner.id, 'debit': 120.0, 'credit': 0.0,
+            }),
+            (0, 0, {
+                'account_id': self.income_account.id, 'name': 'Ligne produit',
+                'partner_id': self.partner.id, 'debit': 0.0, 'credit': 120.0,
+            }),
+        ]
+        move.action_post()
+        self.assertEqual(move.sage_sync_status, 'to_send')
+        rejected_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': [
+                "Erreur d'importation : lignes 1-:1", "Le tiers 411TEST n'existe pas.",
+            ]}],
+        }
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.return_value = rejected_result
+            self.env['account.move']._sage_process_pending_batch()  # must not raise
+        move.invalidate_recordset()
+        self.assertEqual(move.sage_sync_status, 'to_send')
+
     def test_action_post_swallows_rejected_piece_and_leaves_to_send(self):
         # Same rejection as above, but through action_post: a real-time validation must never
         # be blocked by it, unlike the nightly cron.
@@ -707,6 +798,38 @@ class TestSageConnector(TransactionCase):
                 session_ops[0]['Caption'].startswith(move.name),
                 "Caption de session préfixée par le numéro de pièce (demandé explicitement)",
             )
+            move.invalidate_recordset()
+            self.assertEqual(move.sage_session_caption, session_ops[0]['Caption'])
+
+    def test_sage_session_caption_recorded_even_when_rejected(self):
+        # The session caption must still be findable after the fact even when the send itself
+        # fails or is rejected -- that's the whole point of recording it (cf. SPEC.md §0.2 point
+        # 13), not just for a successful send.
+        move = self._create_move(date(2027, 1, 15), with_lines=True, post=True)
+        rejected_result = {
+            '$resources': [{'$httpMethod': 'EXEC', '$messages': [
+                "Erreur d'importation : lignes 1-:1", "Le solde de la pièce doit être nul.",
+            ]}],
+        }
+        captured = {}
+
+        def fake_batch(operations):
+            captured['caption'] = operations[0]['Caption']
+            return rejected_result
+        # Deliberately not `self.assertRaises(...)`: Odoo's `TransactionCase` override wraps it
+        # in a savepoint rolled back on the expected exception, which would also undo the
+        # caption write -- `_can_commit()` returns False in tests, so nothing really commits it
+        # first (cf. the equivalent note on `test_process_pending_batch_one_rejected_piece_does_not_block_the_other`).
+        with patch.object(account_move_module, 'SDataClient') as mocked_client_cls:
+            mocked_client_cls.return_value.batch.side_effect = fake_batch
+            try:
+                self.env['account.move']._sage_process_pending_batch()
+                self.fail("expected a SageConnectorError")
+            except SageConnectorError:
+                pass
+        move.invalidate_recordset()
+        self.assertEqual(move.sage_session_caption, captured['caption'])
+        self.assertEqual(move.sage_sync_status, 'to_send')
 
     # ------------------------------------------------------------------
     # Deletion
@@ -785,6 +908,7 @@ class TestSageConnector(TransactionCase):
             partner._sage_search_cascade_auto()
         self.assertEqual(partner.sage_client_code, '411TOTAL')
         self.assertFalse(partner.sage_vendor_code)
+        self.assertEqual(partner.sage_client_code_validated_date, fields.Date.today())
 
     def test_search_cascade_auto_falls_back_to_siren_when_siret_finds_nothing(self):
         partner = self.env['res.partner'].create({
@@ -821,6 +945,24 @@ class TestSageConnector(TransactionCase):
         with patch.object(res_partner_module, 'SDataClient') as mocked_client_cls:
             partner.write({'city': 'Lyon', 'name': 'Tiers Sage Test Renommé'})
         mocked_client_cls.assert_not_called()
+
+    def test_write_clears_validated_date_when_code_written_without_it(self):
+        # A code written outside the official confirmation paths (a manual edit, or any future
+        # path) is -- by construction -- not confirmed by Sage: the validated date must be
+        # cleared, never describing a different code than the one actually on the record.
+        partner = self.env['res.partner'].create({
+            'name': 'Tiers Sage Test', 'sage_client_code': '411ANCIEN',
+            'sage_client_code_validated_date': date(2027, 1, 10),
+        })
+        self.assertEqual(partner.sage_client_code_validated_date, date(2027, 1, 10))
+        partner.write({'sage_client_code': '411NOUVEAU'})
+        self.assertEqual(partner.sage_client_code, '411NOUVEAU')
+        self.assertFalse(partner.sage_client_code_validated_date)
+
+    def test_write_keeps_validated_date_when_set_in_the_same_call(self):
+        partner = self.env['res.partner'].create({'name': 'Tiers Sage Test'})
+        partner.write({'sage_client_code': '411TOTAL', 'sage_client_code_validated_date': date(2027, 1, 10)})
+        self.assertEqual(partner.sage_client_code_validated_date, date(2027, 1, 10))
 
     def test_build_payload_includes_siret_siren_vat_when_filled(self):
         partner = self.env['res.partner'].create({
@@ -881,6 +1023,9 @@ class TestSageConnector(TransactionCase):
             code = partner._sage_create_role('client', code='411TOTAL')
         self.assertEqual(code, '411TOTAL-REPREFIXE')
         self.assertEqual(partner.sage_client_code, '411TOTAL-REPREFIXE')
+        # Not currently called by the wizard (cf. SPEC.md §0.2 point 13), but kept ready for
+        # when it's reactivated: a real Sage-confirmed creation must set the validated date too.
+        self.assertEqual(partner.sage_client_code_validated_date, fields.Date.today())
 
     def test_create_role_explains_unshared_tiers_on_duplicate_code(self):
         partner = self.env['res.partner'].create({'name': 'Tiers Sage Test'})
@@ -936,6 +1081,7 @@ class TestSageConnector(TransactionCase):
             result = partner.action_sage_resolve_vendor()
         self.assertEqual(result['params']['type'], 'success')
         self.assertEqual(partner.sage_vendor_code, '401TOTAL')
+        self.assertEqual(partner.sage_vendor_code_validated_date, fields.Date.today())
 
     def test_resolve_client_warns_without_overwriting_on_mismatch(self):
         partner = self.env['res.partner'].create({
@@ -986,6 +1132,7 @@ class TestSageConnector(TransactionCase):
         wizard.selected_candidate_id = wizard.candidate_ids
         result = wizard.action_validate()
         self.assertEqual(partner.sage_client_code, '411EXISTANT')
+        self.assertEqual(partner.sage_client_code_validated_date, fields.Date.today())
         self.assertEqual(result.get('type'), 'ir.actions.act_window_close')
 
     def test_wizard_validate_choose_requires_a_selection(self):
@@ -997,7 +1144,10 @@ class TestSageConnector(TransactionCase):
         with self.assertRaises(UserError):
             wizard.action_validate()
 
-    def test_wizard_validate_create_calls_sage_create_role(self):
+    def test_wizard_validate_create_records_code_locally_without_calling_sage(self):
+        # Sage-side creation is temporarily disabled (Q1 2027 transition, cf. SPEC.md §0.2 point
+        # 13): the wizard must only record the code locally, never call the Sage API, and must
+        # NOT set the validated date (nothing was confirmed by Sage).
         partner = self.env['res.partner'].create({
             'name': 'Tiers Sage Test', 'siret': '51327262500049', 'siren': '513272625',
             'vat': 'FR20513272625',
@@ -1005,13 +1155,11 @@ class TestSageConnector(TransactionCase):
         wizard = self.env['sage.partner.resolve.wizard'].create({
             'partner_id': partner.id, 'role': 'vendor', 'mode': 'create', 'new_code': '401NOUVEAU',
         })
-        fake_client = type('FakeClient', (), {
-            'batch': lambda self, operations: {},
-            'get_all_pages': lambda self, entity, params=None: [{'Caption': '401NOUVEAU'}],
-        })()
-        with patch.object(res_partner_module, 'SDataClient', return_value=fake_client):
+        with patch.object(res_partner_module, 'SDataClient') as mocked_client_cls:
             result = wizard.action_validate()
+        mocked_client_cls.assert_not_called()
         self.assertEqual(partner.sage_vendor_code, '401NOUVEAU')
+        self.assertFalse(partner.sage_vendor_code_validated_date)
         self.assertEqual(result.get('type'), 'ir.actions.act_window_close')
 
     def test_wizard_validate_create_requires_a_new_code(self):

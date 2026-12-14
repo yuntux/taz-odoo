@@ -34,8 +34,45 @@ _SAGE_JOIN_FIELD_BY_CRITERION = {
 class ResPartner(models.Model):
     _inherit = 'res.partner'
 
-    sage_client_code = fields.Char(string="Sage client third-party code", readonly=True, copy=False)
-    sage_vendor_code = fields.Char(string="Sage vendor third-party code", readonly=True, copy=False)
+    sage_client_code = fields.Char(
+        string="Sage client third-party code", readonly=True, copy=False, tracking=True,
+    )
+    sage_client_code_validated_date = fields.Date(
+        string="Sage client code confirmed on", readonly=True, copy=False, tracking=True,
+        help="Set only when Sage has actually confirmed this code (a search match, or a role "
+             "creation once that path is re-enabled) -- left empty while the code was only "
+             "recorded locally without Sage's confirmation (e.g. during the Q1 2027 transition, "
+             "cf. SPEC.md), or written through any other path. Automatically cleared if the code "
+             "field is ever written without this date set in the same call -- see `write()`.",
+    )
+    sage_vendor_code = fields.Char(
+        string="Sage vendor third-party code", readonly=True, copy=False, tracking=True,
+    )
+    sage_vendor_code_validated_date = fields.Date(
+        string="Sage vendor code confirmed on", readonly=True, copy=False, tracking=True,
+        help="See `sage_client_code_validated_date`.",
+    )
+
+    # Maps each code field to the field tracking whether Sage has actually confirmed it --
+    # shared between the search cascade, the wizard, and `write()` below so the two stay in sync
+    # wherever a code is set.
+    _SAGE_CODE_VALIDATED_DATE_FIELD = {
+        'sage_client_code': 'sage_client_code_validated_date',
+        'sage_vendor_code': 'sage_vendor_code_validated_date',
+    }
+
+    def write(self, vals):
+        # A code written without its confirmation date in the same call is, by construction,
+        # not confirmed by Sage (or no longer is, if it's being changed) -- clear the date so it
+        # can never describe a different code than the one actually on the record. This is what
+        # lets `_sage_resolve_role`/`_sage_try_exact_criterion`/the wizard's "choose" branch set
+        # both atomically to mark a confirmed match, while any other write (a manual edit on the
+        # form, the wizard's "create" branch during the Q1 2027 transition, cf. SPEC.md) leaves
+        # the code unconfirmed.
+        for code_field, date_field in self._SAGE_CODE_VALIDATED_DATE_FIELD.items():
+            if code_field in vals and date_field not in vals:
+                vals = dict(vals, **{date_field: False})
+        return super().write(vals)
 
     # ------------------------------------------------------------------
     # Payload (accounting third-party mapping)
@@ -115,6 +152,7 @@ class ResPartner(models.Model):
         """
         self.ensure_one()
         join_field = _SAGE_JOIN_FIELD_BY_CRITERION[criterion]
+        today = fields.Date.context_today(self)
         blocked = False
         if not self.sage_client_code:
             resources = client.get_all_pages(
@@ -122,7 +160,10 @@ class ResPartner(models.Model):
             )
             if len(resources) == 1:
                 try:
-                    self.sage_client_code = resources[0].get('Caption')
+                    self.write({
+                        'sage_client_code': resources[0].get('Caption'),
+                        'sage_client_code_validated_date': today,
+                    })
                 except ValidationError:
                     blocked = True
         if not self.sage_vendor_code:
@@ -131,7 +172,10 @@ class ResPartner(models.Model):
             )
             if len(resources) == 1:
                 try:
-                    self.sage_vendor_code = resources[0].get('Caption')
+                    self.write({
+                        'sage_vendor_code': resources[0].get('Caption'),
+                        'sage_vendor_code_validated_date': today,
+                    })
                 except ValidationError:
                     blocked = True
         return blocked
@@ -199,6 +243,7 @@ class ResPartner(models.Model):
         - {'status': 'not_found'}: nothing found on any criterion, propose creation.
         """
         self.ensure_one()
+        date_field = self._SAGE_CODE_VALIDATED_DATE_FIELD[field_name]
         already_resolved = bool(self[field_name])
         for criterion, value in self._sage_exact_criteria():
             if not value:
@@ -214,7 +259,7 @@ class ResPartner(models.Model):
                 return {'status': 'differs', 'code': found_code}
             if len(resources) == 1:
                 code = resources[0].get('Caption')
-                self.write({field_name: code})
+                self.write({field_name: code, date_field: fields.Date.context_today(self)})
                 return {'status': 'filled', 'code': code}
             return {'status': 'ambiguous', 'candidates': resources}
 
@@ -226,7 +271,7 @@ class ResPartner(models.Model):
             return {'status': 'not_found'}
         if len(found) == 1:
             code = found[0].get('Caption')
-            self.write({field_name: code})
+            self.write({field_name: code, date_field: fields.Date.context_today(self)})
             return {'status': 'filled', 'code': code}
         return {'status': 'ambiguous', 'candidates': found}
 
@@ -277,7 +322,8 @@ class ResPartner(models.Model):
         role_entity = SAGE_ENTITY_PARTNER_CLIENT if role == 'client' else SAGE_ENTITY_PARTNER_VENDOR
         actual_caption = self._sage_reread_role_caption(client, role_entity, code)
         field_name = 'sage_client_code' if role == 'client' else 'sage_vendor_code'
-        self.write({field_name: actual_caption or code})
+        date_field = self._SAGE_CODE_VALIDATED_DATE_FIELD[field_name]
+        self.write({field_name: actual_caption or code, date_field: fields.Date.context_today(self)})
         return actual_caption or code
 
     @api.model

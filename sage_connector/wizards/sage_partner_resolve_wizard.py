@@ -66,18 +66,30 @@ class SagePartnerResolveWizard(models.TransientModel):
         if self.mode == 'choose':
             if not self.selected_candidate_id:
                 raise UserError(_("Select a third party from the list."))
-            self.partner_id.write({field_name: self.selected_candidate_id.code})
+            # A real Sage search result -- Sage has confirmed this code, hence the validated date
+            # set in the same call (cf. `res.partner.write()`).
+            date_field = self.partner_id._SAGE_CODE_VALIDATED_DATE_FIELD[field_name]
+            self.partner_id.write({
+                field_name: self.selected_candidate_id.code,
+                date_field: fields.Date.context_today(self),
+            })
         else:
             missing = self._sage_missing_required_fields()
             if missing:
                 raise UserError(_(
-                    "Cannot create this third party on Sage: %(missing)s missing on its Odoo "
-                    "record. Complete the record before trying again.",
+                    "Cannot register this third party: %(missing)s missing on its Odoo record. "
+                    "Complete the record before trying again.",
                     missing=", ".join(missing),
                 ))
             if not self.new_code:
-                raise UserError(_("Enter a code to create the third party."))
-            self.partner_id._sage_create_role(self.role, code=self.new_code)
+                raise UserError(_("Enter a code for this third party."))
+            # Sage-side creation temporarily disabled (Q1 2027 transition: codes may need to be
+            # usable before Sage itself has been set up to receive them -- cf. SPEC.md §0.2 point
+            # 13). Only record the code locally for now, without calling the Sage API and
+            # without a validated date (nothing has actually been confirmed by Sage yet). Revert
+            # to the line below once the transition is over:
+            # self.partner_id._sage_create_role(self.role, code=self.new_code)
+            self.partner_id.write({field_name: self.new_code})
 
         return {'type': 'ir.actions.act_window_close'}
 
