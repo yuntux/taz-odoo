@@ -196,6 +196,33 @@ class TestBrevoCatchup(BrevoConnectorCommon):
             with self.assertRaises(ValidationError):
                 self.env['mailing.trace']._brevo_catchup(self.today, self.today)
 
+    def _mock_rate_limited(self, reset="7"):
+        response = mock.Mock(status_code=429, text="")
+        response.headers = {'x-sib-ratelimit-reset': reset} if reset is not None else {}
+        return response
+
+    def test_catchup_waits_on_rate_limit(self):
+        """Brevo limite /smtp/statistics/events à 5 requêtes par minute alors que le rattrapage en fait 6 :
+        sur un HTTP 429, on attend le délai indiqué par Brevo puis on réessaie."""
+        self.env['ir.config_parameter'].sudo().set_param('brevo_api_key', "cle-de-test")
+        responses = [self._mock_response([])] * 5 + [self._mock_rate_limited("7"), self._mock_rate_limited(None), self._mock_response([])]
+        with mock.patch('odoo.addons.brevo_connector.models.brevo.requests.get', side_effect=responses) as mocked_get, \
+                mock.patch('odoo.addons.brevo_connector.models.brevo.time.sleep') as mocked_sleep:
+            counters = self.env['mailing.trace']._brevo_catchup(self.today, self.today)
+        self.assertEqual(mocked_get.call_count, 8)
+        # délai Brevo + 1 s de marge, puis 60 s par défaut quand l'en-tête est absent
+        self.assertEqual([c.args[0] for c in mocked_sleep.call_args_list], [8, 60])
+        self.assertEqual(counters, {'processed': 0, 'ignored': 0, 'not_found': 0})
+
+    def test_catchup_rate_limit_persists(self):
+        self.env['ir.config_parameter'].sudo().set_param('brevo_api_key', "cle-de-test")
+        with mock.patch('odoo.addons.brevo_connector.models.brevo.requests.get', return_value=self._mock_rate_limited("3600")), \
+                mock.patch('odoo.addons.brevo_connector.models.brevo.time.sleep') as mocked_sleep:
+            with self.assertRaises(ValidationError):
+                self.env['mailing.trace']._brevo_catchup(self.today, self.today)
+        # nombre de tentatives borné, attente plafonnée
+        self.assertEqual([c.args[0] for c in mocked_sleep.call_args_list], [120] * 4)
+
     def test_cron_is_installed(self):
         self.assertEqual((self.cron.interval_number, self.cron.interval_type), (1, 'days'))
 
